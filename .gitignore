@@ -1,0 +1,48 @@
+# Data — never commit
+data/*
+!data/.gitkeep
+*.json.gz
+*.parquet
+*.duckdb
+*.duckdb.wal
+warehouse/
+catalog.db
+
+# Secrets
+.env
+*.pem
+*-key.json
+credentials*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# dbt
+target/
+dbt_packages/
+logs/
+
+# Dagster
+.dagster/
+dagster_home/storage/
+dagster_home/history/
+dagster_home/schedules/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
