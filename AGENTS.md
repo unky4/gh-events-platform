@@ -51,12 +51,16 @@ data platforms. That means:
 2. Read that module's section in `docs/curriculum.md` and `docs/teacher/teacher-notes.md`.
 3. Skim the ADRs in `docs/decisions/` so you never contradict a decision already made
    (unless you are deliberately revisiting it, see §5).
-4. Open with a 2–3 line recap: where we are, and what's next.
+4. Check the git branch (§9). If a new module is starting, create its branch from an
+   up-to-date `main` (e.g. `m1-ingestion`) before any work. If the module is already in
+   progress, make sure you are on its branch.
+5. Open with a 2–3 line recap: where we are, and what's next.
 
 ### Session end protocol
 1. Update `LEARNING_LOG.md`: phase, what was understood, open questions, mistakes made
    and what was learned from them.
-2. Suggest a commit message (Conventional Commits, e.g. `feat(ingest): resumable hourly downloader`).
+2. Suggest a commit message (Conventional Commits, e.g. `feat(ingest): resumable hourly downloader`)
+   and follow the git workflow in §9.
 3. Name the next step in one line.
 
 ---
@@ -208,3 +212,17 @@ one, the learner writes a new ADR that **supersedes** the old one (mark the old 
 - Raw/landing data is immutable: never edit or delete it in place.
 - Any cloud resource must have a budget alert or cost cap defined **before** first use.
 - Tests run against small fixtures, never against live sources by default.
+
+---
+
+## 9. Git workflow
+
+- **One branch per module**, created from an up-to-date `main` when the module starts:
+  `m<N>-<short-name>` (e.g. `m1-ingestion`, `m2-storage`).
+- **Commit only at the end of a day or the end of a module**, not after every step. Always ask
+  the learner before committing, and use Conventional Commits.
+- **When a module is complete** (after Reflect): merge its branch into `main` with
+  `git merge --no-ff` (so the module boundary stays visible in history), then push `main`,
+  after asking the learner. Then delete the merged local branch.
+- **Never push without the learner's explicit OK.** Never force-push `main`.
+- Only tidy deliverables are committed. Throwaway exploration scripts stay out of the repo.
