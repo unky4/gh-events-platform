@@ -10,4 +10,4 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 
 | # | Title | Status | Module |
 |---|---|---|---|
-| — | — | — | — |
+| [0001](0001-scope.md) | Scope: history window, event types, freshness and where the platform runs | Accepted | 0 |
