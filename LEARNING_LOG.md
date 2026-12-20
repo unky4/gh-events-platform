@@ -5,7 +5,7 @@ The AI reads this at the start of every session and updates it at the end.
 ## Current position
 
 - **Module:** 0 — Scoping and data exploration
-- **Phase:** Discuss
+- **Phase:** Explore and discuss (topic 1: what the raw data looks like)
 - **Last session:** —
 - **Next step:** Start Module 0: discuss what questions this platform should answer.
 

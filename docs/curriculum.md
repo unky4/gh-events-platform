@@ -12,18 +12,29 @@ of almost every DE interview.
 ## Module 0 — Scoping and data exploration
 
 **Learning goals**
-- Start from requirements, not tools: what questions should the platform answer, for whom, how fresh?
 - Get a feel for the raw data before designing anything.
 - Estimate volume and cost from real measurements.
+- Learn why real teams start from requirements (questions, freshness, budget), not tools,
+  and what typical requirements look like.
 
-**Deliverables**
-- `docs/requirements.md`: 3–5 analytical questions, freshness target (SLA), budget, history scope
-- A notebook or script that downloads a handful of hourly files and profiles them
-  (event types, sizes, nesting, nulls, oddities)
-- A volume estimate: MB per hour → GB per month → TB for full history; and what that means for cost
-- ADR-0001: scope (how much history, which event types, freshness target)
+**Suggested topic order (explore first, decide later)**
+1. What GH Archive is and what one raw event looks like (download a file together, look at it)
+2. Event types and how payloads differ (and change across years)
+3. How big the data is: measure a few hours from different years, extrapolate to a month / full history
+4. What that costs: local disk, cloud storage, query costs, with real numbers
+5. What analytical questions this data could answer (the AI suggests examples, the learner picks and shapes them)
+6. Freshness: what "hourly" vs "daily" really costs in money and complexity
+7. Scope: how much history and which event types
 
-**Learner writes:** everything here. **Agent may write:** plotting/profiling helpers.
+**Deliverables (produced together at the end of the discussion, not upfront)**
+- Exploration script/notebook used in topics 1–3
+- A volume and cost estimate with real numbers
+- `docs/requirements.md`: the chosen questions, freshness target, budget, history scope
+- ADR-0001: scope
+
+**Learner does:** chooses the questions, freshness and scope, and can explain why.
+**Agent may write:** the exploration and profiling scripts (walked through together), and drafts
+of the documents from the discussion, for the learner to edit.
 
 **Done when:** you can state, with numbers, how big the data is, what you'll build, and what you won't.
 

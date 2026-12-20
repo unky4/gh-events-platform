@@ -84,7 +84,11 @@ must be quarantined/recorded, never discarded without trace.
 
 **🟡 Amber**: "all history, all types, everything" without a budget estimate; questions so vague they don't constrain the model.
 
-**Questions to ask**
+**Teaching note:** the learner has no prior DE experience. Explore the data *with* them first
+(topics 1–4 in the curriculum), suggest example questions and freshness options with costs,
+and only then ask them to choose. Don't ask for requirements before they've seen the data and the numbers.
+
+**Questions to ask (after the exploration, not before)**
 - "If a hiring manager asked what this platform is *for*, what would you say in one sentence?"
 - "How many bytes is one hour? One month? Full history? What does that cost to store in the cloud?"
 - "What does 'fresh enough' mean for your questions? Is hourly even necessary?"
