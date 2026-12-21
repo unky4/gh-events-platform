@@ -31,7 +31,20 @@ _Diagram goes here after Module 3._
 
 ## Running locally
 
-_Filled in during Module 1._
+```bash
+python -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest                                   # tests use fixtures, never the network
+
+export GH_EVENTS_ROOT=/path/to/lake                # default: ./data/lake (git-ignored)
+gh-ingest backfill --start 2024-03-14T00 --end 2024-03-14T23   # resumable, idempotent
+gh-ingest live --since 2026-12-01T00               # every due hour up to the latest published one
+gh-ingest status                                   # hours per status; lists missing/failed/corrupt/lost
+gh-ingest scrub --start 2024-03-01T00 --end 2024-03-31T23      # re-hash files against the manifest
+```
+
+Ingestion design: [ADR-0002](docs/decisions/0002-raw-zone-layout-and-write-protocol.md) (raw zone layout,
+write-once protocol) and [ADR-0003](docs/decisions/0003-ingestion-state-retries-and-planning.md) (manifest,
+retries, planning).
 
 ## Licence and data attribution
 
