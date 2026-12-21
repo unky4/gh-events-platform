@@ -4,10 +4,12 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 0 — Scoping and data exploration ✅ **complete** (Explore → Propose → Challenge → Decide → Build → Break it → Reflect)
-- **Last session:** 2026-12-20
-- **Next step:** Start **Module 1 — Ingestion and the raw zone** (Explore and discuss phase).
-  Read the Module 1 sections of the curriculum and teacher notes first.
+- **Module:** 1 — Ingestion and the raw zone ✅ **complete** (Explore → Propose → Challenge → Decide → Build → Break it → Reflect)
+- **Last session:** 2026-12-21
+- **Next step:** Merge `m1-ingestion` into `main`, then start **Module 2 — Storage layout and table formats**
+  (Explore and discuss). Read the Module 2 sections of the curriculum and teacher notes first.
+- **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
+  discussion, decisions, ADRs and interview explanations. Deliberate deviation from AGENTS.md §4, chosen by the learner.
 
 ## Background
 
@@ -59,6 +61,20 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Local resources: SSD 1.3 TB free. **HDD: ~10 TB can be freed.** Internet 854 Mbps
   (4.8 TB ≈ 12.5 h at full line speed).
 
+## Facts measured in Module 1 (2026-12-21)
+
+- Download speed from GH Archive: **one stream ~30 MB/s, four streams ~75 MB/s** (near the 854 Mbit/s line).
+  2 workers ≈ 50–55 MB/s → full 4.8 TB backfill ≈ 24–27 h, resumable across sessions.
+- **Missing hours: `2020-06-10` 12:00–21:00 is a 10-hour gap** (all 404), not just hour 15.
+- Hard links work on the SSD and HDD (NTFS via FUSE, `fuseblk`), so local write-once via `os.link` is possible.
+- Break it results:
+  - kill -9 ×3 during a 2024 backfill → raw and manifest **byte-identical** to a clean run. Found **orphaned
+    `.part` temp files (478 MB)** because `finally` does not run on kill -9 → fixed with a stale-temp sweep (mtime > 2 h).
+  - A raw file truncated in place is invisible to backfill/status (they trust `done` and existence); only
+    `scrub` catches it → `corrupt`. Added `gh-ingest quarantine` (move, never delete; mark `lost`; restore verified by SHA-256).
+  - Two overlapping backfills (6 shared-range hours) → 9 correct files, **10 downloads not 12**: check-first
+    skips hours the other run already landed; only hours in flight at the same moment are downloaded twice.
+
 ## Decisions (accepted in ADR-0001 and docs/requirements.md, 2026-12-20)
 
 - **Questions:**
@@ -75,6 +91,19 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - **Budget:** ≤ $10/month cloud. Budget alert plus hard caps (BigQuery maximum bytes billed) before first use.
 - **Event types:** land **all** types in raw. Envelope level for all types (Q1 denominators, source health).
   Payload detail for Push, PullRequest, Create (AI signals), Issues and IssueComment (Q2).
+
+## Decisions (Module 1: ADR-0002, ADR-0003, 2026-12-21)
+
+- **Raw layout:** `raw/gharchive/date=YYYY-MM-DD/hour=HH/<original file name>` (Hive-style, zero-padded, key from the hour only).
+- **Write protocol:** temp file → Content-Length + full gzip decompression + line count > 0 → **write-once**
+  (`os.link` locally, `ifGenerationMatch=0` in GCS) → record bytes, line count, SHA-256.
+- **State:** one JSON manifest record per hour under `manifest/` (outside `raw/`, because records change).
+  Statuses done / failed / not_yet_available / missing / corrupt / lost. **Files are the source of truth;** the manifest is derived.
+- **Retries:** backoff with full jitter, 5 attempts per run → `failed`; 404 within H+1:05+6 h → `not_yet_available`,
+  after → `missing` (re-checked weekly); circuit breaker at 24 consecutive old 404s.
+- **Reconciliation:** existence check every run (`lost`), integrity scrub monthly / on demand.
+- **Concurrency:** 2 workers by default, safe-not-optimised under overlap (no locks).
+- **Planning:** one `ingest_hour(hour, now)`, two planners (backfill range, live up to latest expected hour).
 
 ## Concepts understood
 
@@ -100,6 +129,20 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - M0 — natural key vs surrogate key; random/auto-increment keys hide duplicates and break idempotent re-runs; deterministic (hash) keys work
 - M0 — profiling can falsify but not prove uniqueness → profile, then enforce at load, then test the whole table
 - M0 — event time vs processing time; late-arriving data
+- M1 — partial/torn writes; atomicity; why "file exists" ≠ done (Hadoop `_SUCCESS` markers)
+- M1 — transactions (BEGIN/COMMIT/ROLLBACK) and their file-system equivalent: atomic rename on the same filesystem
+- M1 — ELT vs ETL test: "can I rebuild everything downstream from what I kept?"; raw files vs raw tables; APIs can't replay history
+- M1 — high-water mark/watermark and why it loses gaps; manifest/state table; derived state vs source of truth
+- M1 — transient vs permanent errors; exponential backoff + jitter; thundering herd; Retry-After; grace period; circuit breaker
+- M1 — object storage: keys and prefixes, no folders, no append, no rename; lexicographic sorting needs zero-padding
+- M1 — Hive-style partitioning and partition pruning; provenance (keep the source file name)
+- M1 — bounded worker pool; I/O-bound vs CPU-bound; politeness / rate limiting
+- M1 — incremental load vs backfill; live = backfill of the recent gap; injecting `now` for testability
+- M1 — lost update; optimistic concurrency (conditional writes); append-only log; Delta Lake log + checkpoint; YAGNI
+- M1 — write-once storage; reconciliation; eventual consistency / self-healing; at-least-once execution
+- M1 — existence check vs integrity scrub; bit rot; quarantine instead of delete
+- M1 — `finally` only covers graceful exits (kill -9, power loss, OOM); stale-file sweep by mtime
+- M1 — at hourly cadence, "slow" is "broken" (runs overlap, costs exceed cap)
 
 ## Open questions
 
@@ -109,6 +152,8 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Exact end of trusted data per event type, and is the mid-2025 ~40% drop real or a weekend/sampling artefact? (Measure full days, Module 1 or Module 6.)
 - Cause of the 2026 degradation (GitHub feed vs GH Archive collector), still unconfirmed.
 - Which healthy month goes to the cloud (Jan vs Feb 2026)?
+- Are there more multi-hour gaps like 2020-06-10 12–21? The first full backfill's `gh-ingest status` will list them.
+- Orchestrator run state vs our manifest (Module 5): replace or complement?
 - How to resolve name lookups that are ambiguous over time (reused repo names), for the data modelling module.
 - How to define Q1 consistently across eras when the visible AI signals change (trailers until Oct 2025, branches until pushes vanish).
 - Are serverless hourly runs actually within free tiers? Verify current prices before Module 7.
@@ -129,6 +174,31 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Interview answers: say "GH Archive" not "GitHub" publishes, and "degraded, cause unknown", not "GitHub stopped". Add the mitigation, not only the compromise (cloud proof month, trusted window enforced by DQ).
 - Tutor correction: initially pushed "replay" too hard. Revised to a live pipeline + health panel + historical analytics once the live-feed size (~4 MB/h) showed live is cheap.
 
+## Mistakes and lessons (Module 1)
+
+- Proposed keeping `.gz` files only as temp files and loading straight into a database → conflicts with the
+  immutable raw zone (ELT): reprocessing would mean re-downloading 4.8 TB from a degrading source.
+- Proposed a single "last successful hour" → a watermark hides gaps (missing hours, out-of-order completion).
+- Thought a rename onto an existing file would fail → on Linux it silently overwrites; hence write-once (`os.link`).
+- Thought checksum and line count could be checked against the source → GH Archive publishes neither; only
+  Content-Length is a real check. Checksum and line count are evidence for later.
+- Called 503 a "connection reset" → 503 is an HTTP answer from the server; a reset has no HTTP status at all.
+- Proposed versioning by renaming/deleting raw files → still mutation; write-once + loud flag is simpler.
+- Predicted `_tmp/` would be empty after kill -9 → `finally` does not run; orphaned temp files leak disk.
+- Predicted 12 downloads for overlapping runs → check-first limits waste to hours in flight at the same moment (10).
+- Reflection: "it would just be slow at 100×" → at hourly cadence slow means overlapping runs and blown budgets.
+- Interview wording: "GH Archive", not "GitHub"; the raw zone is files in a bucket, not a database or cluster.
+
+## Reflection (Module 1)
+
+- **Surprised by:** how many failure points and small details a "simple download" has.
+- **At 100× scale:** learner: concurrency would need optimisation; split the scrub into rolling weekend slices.
+  Tutor addition: manifest reads (10M small files) and full raw listings per run become the bottleneck →
+  snapshot/state store and inventory reports; claiming/leases across many workers; per-source config.
+- **Interview (30 s):** immutable Hive-partitioned raw zone; temp → validate → write-once so crashes leave no partial
+  files and re-runs can't change raw; per-hour manifest but files are the truth → self-healing; proven by
+  kill -9 ×3 giving a byte-identical result.
+
 ## Reflection (Module 0)
 
 - **Surprised by:** cloud storage cost (~$1,150/yr for full history), and that the whole archive is "only" ~5 TB compressed.
@@ -141,10 +211,12 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 ## Known compromises
 
 <!-- Amber-flag decisions accepted on purpose, with ADR number and when to revisit -->
-- None yet (no ADR written).
+- None. Module 1 choices were all green (reference or acceptable alternatives). The per-hour JSON manifest's
+  small-files cost is a named trade-off in ADR-0003 (revisit if reading state takes more than a few seconds).
 
 ## Session history
 
 | Date | Module | Phase | Summary |
 |---|---|---|---|
 | 2026-12-20 | 0 | Explore → Decide | All 7 topics. Profiled samples across 2015–2026, sized history (~4.8 TB), priced cloud, discovered the multi-stage 2026 source degradation, chose tentative questions (AI adoption, issue responsiveness, their association), hourly live + health panel, 2015→Feb 2026 analysis, local+cloud option B, $10/month. Proposed, challenged (windows: ingestion vs trusted; environment parity; catch-up), then wrote and accepted requirements.md and ADR-0001. Built `scripts/profile_gharchive.py`; Break it (no dup ids, files grouped by event time, era-dependent bot detection); Reflect. **Module 0 complete.** |
+| 2026-12-21 | 1 | Explore → Reflect | Six topics (partial writes/atomicity, state tracking, error classes/retries, key layout, concurrency with measured throughput, live vs backfill). Proposed, challenged (crash between land and record, overlapping runs, lost files), wrote ADR-0002 and ADR-0003. Learner chose to have the agent write all code: `gh-ingest` CLI (backfill/live/status/scrub/quarantine), 67 offline tests. Break it: kill -9 ×3 byte-identical; fixed temp-file leakage; added quarantine; overlap gave 10 downloads for 9 hours. Found the 10-hour 2020-06-10 gap. **Module 1 complete.** |
