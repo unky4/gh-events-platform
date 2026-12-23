@@ -1,6 +1,6 @@
 # 0007. Bronze partitioning, file sizing and table maintenance
 
-- **Status:** Accepted
+- **Status:** Accepted; implementation notes superseded by [0009](0009-bronze-on-pyspark.md)
 - **Date:** 2026-12-23
 - **Module:** 2
 

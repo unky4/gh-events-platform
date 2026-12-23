@@ -1,164 +1,94 @@
-"""One raw hour → bronze rows + quarantined lines (ADR-0008).
+"""Raw lines → bronze rows or quarantined lines, as Spark DataFrames (ADR-0008, ADR-0009).
 
-DuckDB does the work (C++ JSON parsing, gzip streaming); Python only assembles the SQL.
-Each line is parsed a fixed, small number of times: once to validate, once into a struct of the
-envelope (``json_transform``), once for its key list. ``j->'x'`` on the full line would re-parse it
-for every field, which measured 18 s per 2024 hour.
+Input: a DataFrame of raw lines with ``value`` (the line) and ``_source_file`` (its path).
+Output: one DataFrame with every line, carrying either the typed columns or a quarantine ``reason``.
 
-Rules:
-- Every line ends up in exactly one place: a bronze row or a quarantine row with a reason.
-  The total is checked against the raw manifest's line count; a mismatch fails the hour (nothing is written).
-- Keys that the typed schema doesn't know go to ``_rescued`` (JSON), never silently dropped.
-- A row is quarantined if it is not valid JSON, lacks ``id``/``type``/``created_at``, or has a value
-  present that cannot be cast to its column type. Missing or null optional values (e.g. ``org``) are just NULL.
+Quarantine reasons, first match wins: empty line, invalid JSON (or not a JSON object), missing id/type/created_at,
+uncastable created_at, uncastable value (a present value that doesn't fit its column type; a JSON null is fine).
+Unknown keys (top level, or inside actor/repo/org) go to ``_rescued`` as JSON, never silently dropped.
+
+Cost: the common path tokenizes each line twice (top-level keys, envelope); actor/repo/org are read as raw text
+and parsed from those small strings. The rescue map, which re-serializes values, is built only for rows that
+really have unknown keys. (A first version built it for every row: ~190 s instead of ~40 s per 2024 day.)
 """
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
+from pyspark.sql import Column, DataFrame
+from pyspark.sql import functions as F
+from pyspark.sql import types as T
 
-import duckdb
-import pyarrow as pa
+from gh_events.bronze.schema import KNOWN_SUB, KNOWN_TOP
 
-from gh_events.bronze.schema import EVENTS_ARROW, KNOWN_SUB, KNOWN_TOP, QUARANTINE_ARROW
+_HOUR_RE = r"date=(\d{4}-\d{2}-\d{2})/hour=(\d{2})/"
+_CORRUPT = "_corrupt"
+_OPTS = {"mode": "PERMISSIVE", "columnNameOfCorruptRecord": _CORRUPT}
 
-LINE_DELIMITER = chr(1)  # never appears raw in valid JSON (control characters must be escaped)
-MAX_LINE_BYTES = 256 * 1024 * 1024
-_HEX = re.compile(r"^[0-9a-f]+$")
-
-
-class LineCountMismatch(RuntimeError):
-    """Bronze saw a different number of lines than the raw manifest recorded."""
-
-
-@dataclass(frozen=True)
-class ParsedHour:
-    hour: datetime
-    sha256: str
-    rows: pa.Table  # EVENTS_ARROW
-    quarantined: pa.Table  # QUARANTINE_ARROW
-    rescued_count: int
-
-    @property
-    def line_count(self) -> int:
-        return self.rows.num_rows + self.quarantined.num_rows
-
-
-def _sql_list(values) -> str:
-    return "[" + ", ".join(f"'{v}'" for v in values) + "]"
-
-
-# one parse of the full line into the envelope; nested objects stay small JSON values
-_ENVELOPE = (
-    '{"id": "VARCHAR", "type": "VARCHAR", "created_at": "VARCHAR", "public": "JSON",'
-    ' "actor": "JSON", "repo": "JSON", "org": "JSON", "payload": "JSON"}'
-)
-
-
-def _unknown(keys_sql: str, known) -> str:
-    return f"list_filter({keys_sql}, lambda k: NOT list_contains({_sql_list(known)}, k))"
-
-
-def _obj_keys(obj: str) -> str:
-    return f"CASE WHEN json_type({obj}) = 'OBJECT' THEN json_keys({obj}) ELSE []::VARCHAR[] END"
-
-
-def _pairs(src: str, keys_sql: str) -> str:
-    """JSON ``"key":value`` fragments for each key, values taken from ``src`` unchanged."""
-    return f"list_transform({keys_sql}, lambda k: to_json(k)::VARCHAR || ':' || ({src}->k)::VARCHAR)"
-
-
-def _rescued_sql() -> str:
-    top = _unknown("top_keys", KNOWN_TOP)
-    parts = [f"CASE WHEN len({top}) > 0 THEN {_pairs('line::JSON', top)} ELSE []::VARCHAR[] END"]
-    for obj in KNOWN_SUB:
-        unk = _unknown(_obj_keys(obj), KNOWN_SUB[obj])
-        inner = f"'{{' || array_to_string({_pairs(obj, unk)}, ',') || '}}'"
-        parts.append(f"CASE WHEN len({unk}) > 0 THEN ['\"{obj}\":' || {inner}] ELSE []::VARCHAR[] END")
-    every = "list_concat(" + ", ".join(parts) + ")"
-    return f"CASE WHEN len({every}) = 0 THEN NULL ELSE '{{' || array_to_string({every}, ',') || '}}' END"
-
-
-def _struct_sql(obj: str) -> str:
-    fields = []
-    for key in KNOWN_SUB[obj]:
-        value = f"{obj}->>'{key}'"
-        fields.append(f"'{key}': " + (f"TRY_CAST({value} AS BIGINT)" if key == "id" else value))
-    return f"CASE WHEN json_type({obj}) = 'OBJECT' THEN {{{', '.join(fields)}}} ELSE NULL END"
-
-
-_CREATED_AT = "TRY_CAST(created_at AS TIMESTAMPTZ)"
-_PUBLIC = "TRY_CAST(public::VARCHAR AS BOOLEAN)"
-
-
-def _id_uncastable(obj: str) -> str:
-    v = f"({obj}->'id')"
-    return (f"json_type({obj}) = 'OBJECT' AND {v} IS NOT NULL AND json_type({v}) <> 'NULL' "
-            f"AND TRY_CAST({obj}->>'id' AS BIGINT) IS NULL")
-
-
-_REASON = " ".join([
-    "CASE",
-    "WHEN id IS NULL THEN 'missing id'",
-    "WHEN type IS NULL THEN 'missing type'",
-    "WHEN created_at IS NULL THEN 'missing created_at'",
-    f"WHEN {_CREATED_AT} IS NULL THEN 'uncastable created_at'",
-    f"WHEN public IS NOT NULL AND json_type(public) <> 'NULL' AND {_PUBLIC} IS NULL THEN 'uncastable public'",
-    *(f"WHEN {_id_uncastable(o)} THEN 'uncastable {o}.id'" for o in KNOWN_SUB),
-    "ELSE NULL END",
+# Top level: actor/repo/org/payload as raw JSON text (a StringType field keeps a nested object as its JSON text)
+_TOP = T.StructType([
+    T.StructField("id", T.StringType()), T.StructField("type", T.StringType()),
+    T.StructField("created_at", T.StringType()), T.StructField("public", T.BooleanType()),
+    *(T.StructField(obj, T.StringType()) for obj in KNOWN_SUB),
+    T.StructField("payload", T.StringType()), T.StructField(_CORRUPT, T.StringType()),
 ])
+_SUB = {obj: T.StructType([*(T.StructField(k, T.LongType() if k == "id" else T.StringType()) for k in keys),
+                           T.StructField(_CORRUPT, T.StringType())])
+        for obj, keys in KNOWN_SUB.items()}
 
 
-def _lit(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+def source_hour(path: Column) -> Column:
+    """``.../date=2024-03-14/hour=05/...`` → 2024-03-14 05:00 UTC (the session time zone is UTC)."""
+    return F.to_timestamp(F.concat(F.regexp_extract(path, _HOUR_RE, 1), F.lit(" "),
+                                   F.regexp_extract(path, _HOUR_RE, 2), F.lit(":00:00")))
 
 
-def parse_raw_hour(path: Path, hour: datetime, sha256: str, ingested_at: datetime,
-                   expected_lines: int | None) -> ParsedHour:
-    """Parse one raw ``.json.gz`` file. Raises ``LineCountMismatch`` if lines are unaccounted for."""
-    if not _HEX.match(sha256):
-        raise ValueError(f"not a hex checksum: {sha256!r}")
-    lineage = (f"TIMESTAMPTZ {_lit(hour.isoformat())} AS _source_hour, {_lit(sha256)} AS _source_sha256, "
-               f"TIMESTAMPTZ {_lit(ingested_at.isoformat())} AS _ingested_at")
-    con = duckdb.connect()
-    try:
-        con.execute("SET TimeZone = 'UTC'")
-        con.execute("SET enable_progress_bar = false")
-        con.execute(f"""
-            CREATE TEMP TABLE lines AS
-            SELECT line, CASE WHEN line IS NULL THEN 'empty line' WHEN NOT json_valid(line) THEN 'invalid JSON' END AS reason
-            FROM read_csv({_lit(str(path))}, columns={{'line': 'VARCHAR'}}, header=false, auto_detect=false,
-                delim='{LINE_DELIMITER}', quote='', escape='', max_line_size={MAX_LINE_BYTES}, compression='gzip')
-        """)
-        con.execute(f"""
-            CREATE TEMP TABLE shaped AS
-            SELECT line, e.*, json_keys(line) AS top_keys
-            FROM (SELECT line, json_transform(line, '{_ENVELOPE}') AS e FROM lines WHERE reason IS NULL)
-        """)
-        con.execute(f"CREATE TEMP TABLE judged AS SELECT *, {_REASON} AS reason FROM shaped")
-        rows = con.sql(f"""
-            SELECT id, type, {_CREATED_AT} AS created_at, {_PUBLIC} AS public,
-                   {_struct_sql('actor')} AS actor, {_struct_sql('repo')} AS repo, {_struct_sql('org')} AS org,
-                   payload::VARCHAR AS payload, {_rescued_sql()} AS _rescued, {lineage}
-            FROM judged WHERE reason IS NULL
-        """).to_arrow_table()
-        quarantined = con.sql(f"""
-            SELECT line, reason, {lineage} FROM judged WHERE reason IS NOT NULL
-            UNION ALL
-            SELECT line, reason, {lineage} FROM lines WHERE reason IS NOT NULL
-        """).to_arrow_table()
-        total = con.sql("SELECT count(*) FROM lines").fetchall()[0][0]
-    finally:
-        con.close()
+def _unknown_values(json_text: Column, unknown_keys: Column) -> Column:
+    """{key: value-as-text} of the unknown keys; evaluated only where there are some (see the CASE in _rescued)."""
+    return F.map_filter(F.from_json(json_text, "map<string,string>"), lambda k, v: F.array_contains(unknown_keys, k))
 
-    rows = rows.cast(EVENTS_ARROW)
-    quarantined = quarantined.cast(QUARANTINE_ARROW)
-    if rows.num_rows + quarantined.num_rows != total:
-        raise LineCountMismatch(f"{hour.isoformat()}: {total} lines but {rows.num_rows} rows + {quarantined.num_rows} quarantined")
-    if expected_lines is not None and total != expected_lines:
-        raise LineCountMismatch(f"{hour.isoformat()}: read {total} lines, raw manifest says {expected_lines}")
-    rescued = rows.num_rows - rows.column("_rescued").null_count
-    return ParsedHour(hour=hour, sha256=sha256, rows=rows, quarantined=quarantined, rescued_count=rescued)
+
+def _rescued(value: Column, top_keys: Column, sub_text: dict[str, Column]) -> Column:
+    parts = {}
+    unknown = F.array_except(top_keys, F.array(*map(F.lit, KNOWN_TOP)))
+    parts["top"] = F.when(F.size(unknown) > 0, _unknown_values(value, unknown))
+    for obj, keys in KNOWN_SUB.items():
+        sub_unknown = F.array_except(F.json_object_keys(sub_text[obj]), F.array(*map(F.lit, keys)))
+        parts[obj] = F.when(F.size(sub_unknown) > 0, _unknown_values(sub_text[obj], sub_unknown))
+    packed = F.to_json(F.struct(*(m.alias(name) for name, m in parts.items())))
+    return F.when(packed == "{}", None).otherwise(packed)  # to_json drops NULL fields; nothing unknown → NULL
+
+
+def parse_lines(lines: DataFrame) -> DataFrame:
+    top, keys = F.col("top"), F.col("top_keys")
+    sub_text = {obj: top[obj] for obj in KNOWN_SUB}
+    sub = {obj: F.from_json(top[obj], _SUB[obj], _OPTS) for obj in KNOWN_SUB}
+    created_at = F.try_to_timestamp(top["created_at"])  # Spark 4 is ANSI: to_timestamp would raise on bad input
+    uncastable = top[_CORRUPT].isNotNull()
+    for obj in KNOWN_SUB:
+        uncastable = uncastable | sub[obj][_CORRUPT].isNotNull()
+    reason = (
+        F.when(F.col("value") == "", "empty line")
+        .when(keys.isNull(), "invalid JSON")  # json_object_keys is NULL for invalid JSON and for non-objects
+        .when(top["id"].isNull(), "missing id")
+        .when(top["type"].isNull(), "missing type")
+        .when(top["created_at"].isNull(), "missing created_at")
+        .when(created_at.isNull(), "uncastable created_at")
+        .when(uncastable, "uncastable value")
+    )
+    structs = {obj: F.when(sub_text[obj].isNotNull(), F.struct(*(sub[obj][k].alias(k) for k in KNOWN_SUB[obj])))
+               for obj in KNOWN_SUB}
+    return (
+        lines
+        .withColumn("top_keys", F.json_object_keys("value"))
+        .withColumn("top", F.from_json("value", _TOP, _OPTS))
+        .withColumn("_source_hour", source_hour(F.col("_source_file")))
+        .select(
+            F.when(reason.isNotNull(), F.col("value")).alias("line"),  # raw text kept only where quarantine needs it
+            reason.alias("reason"),
+            top["id"].alias("id"), top["type"].alias("type"), created_at.alias("created_at"),
+            top["public"].alias("public"), *(structs[obj].alias(obj) for obj in KNOWN_SUB),
+            top["payload"].alias("payload"),
+            F.when(reason.isNull(), _rescued(F.col("value"), keys, sub_text)).alias("_rescued"),
+            "_source_hour",
+        )
+    )

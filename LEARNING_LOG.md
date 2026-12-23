@@ -4,10 +4,11 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 2 — Storage layout and table formats. **Phase: Build done (core) → next: Break it** (learner decides). Branch `m2-storage`.
+- **Module:** 2 — Storage layout and table formats. **Phase: Build done (PySpark rewrite, ADR-0009) → next: Break it** (learner decides). Branch `m2-storage`.
 - **Last session:** 2026-12-23
 - **Next step:** Break it (kill a write midway: plain Parquet vs Iceberg; hourly vs daily partitions; time travel rollback;
-  measure lateness N). Then Reflect. Full bronze build not started yet (est. ~6–7 days on the HDD). Full backfill is running in the background (log `full-backfill-20261223-0440.log` on the HDD).
+  measure lateness N; WAP fast-forward conflict with compaction). Then Reflect. Full bronze build (`gh-bronze build`) not started yet
+  (est. ~6–7 days on the HDD; better after the raw backfill ends). Old PyIceberg lakehouse moved aside to `lakehouse.pyiceberg-20261223` on the HDD. Full backfill is running in the background (log `full-backfill-20261223-0440.log` on the HDD).
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
   discussion, decisions, ADRs and interview explanations. Deliberate deviation from AGENTS.md §4, chosen by the learner.
 
@@ -253,6 +254,21 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Reflection: "it would just be slow at 100×" → at hourly cadence slow means overlapping runs and blown budgets.
 - Interview wording: "GH Archive", not "GitHub"; the raw zone is files in a bucket, not a database or cluster.
 
+## Build results, second round: PySpark (Module 2, 2026-12-23, ADR-0009)
+
+- Learner reopened the engine choice mid-Build ("we never said no to Spark"; "standard problems must have standard tools").
+  Feasibility check, then ADR-0009: PySpark 4.1 + Iceberg 1.11, JDBC catalog on the same SQLite file, Structured Streaming
+  `availableNow` + checkpoint finds new raw files, rescue column kept. PyIceberg build committed first (history shows the journey).
+- `gh-bronze` = build / rebuild / status / maintain; 14 offline Spark tests (87 total). Ledger, planner, batching, Arrow ×10
+  workaround and hand-written compaction/orphan code are gone; maintenance = Iceberg procedures + our settled-day rule.
+- **Replacing hours:** `overwrite(filter)` refused (whole-file only; day files mix source hours) → one `MERGE` = skewed join on
+  24 keys (OOM, then 460 s) → **Write-Audit-Publish on a branch** (delete + append on branch, `fast_forward` main: atomic).
+- **Speed:** ~180–280 s per day, i.e. *not* faster than PyIceberg; both are bound by the FUSE HDD (~130 s to write 2 GB) and gzip
+  being unsplittable (24 tasks / 12 cores). The 133 s feasibility number came from a simpler job. Corrected in ADR-0009.
+- Files ~350–540 MB with `advisory-partition-size` = 3 × 512 MB. Row counts match the PyIceberg build exactly.
+- Gotchas met: Python worker version (`PYSPARK_PYTHON`), process time zone, stale catalog cache with `foreachBatch`,
+  `maxFileAge` default (7 days relative to newest file), scripts named `profile.py`/`bisect.py` shadowing the stdlib.
+
 ## Mistakes and lessons (Module 2)
 
 - Mental model mixed up terms: lake ≠ OLTP, lake ≠ row-oriented; Kafka isn't a mandatory stage. Lake/warehouse = where data lives; OLTP/OLAP = workload.
@@ -263,6 +279,8 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Didn't see that a fixed typed schema silently drops new fields → rescue column + alert (red line: silent data loss).
 - Didn't see the lost update in a naive compaction retry → replace exact files, re-read and re-decide on conflict.
 - Tutor mistake: treated GCP as decided; it never was (only price examples in ADR-0001). Learner caught it.
+- Tutor mistake: Spark was never laid out as an option in Explore, and the tooling landscape for compaction etc. wasn't shown. Learner caught it.
+- Tutor mistake: claimed "Spark is 2× faster" from a feasibility job that was simpler than the real one. Re-measured; corrected in ADR-0009.
 
 ## Reflection (Module 1)
 
@@ -295,4 +313,4 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 |---|---|---|---|
 | 2026-12-20 | 0 | Explore → Decide | All 7 topics. Profiled samples across 2015–2026, sized history (~4.8 TB), priced cloud, discovered the multi-stage 2026 source degradation, chose tentative questions (AI adoption, issue responsiveness, their association), hourly live + health panel, 2015→Feb 2026 analysis, local+cloud option B, $10/month. Proposed, challenged (windows: ingestion vs trusted; environment parity; catch-up), then wrote and accepted requirements.md and ADR-0001. Built `scripts/profile_gharchive.py`; Break it (no dup ids, files grouped by event time, era-dependent bot detection); Reflect. **Module 0 complete.** |
 | 2026-12-21 | 1 | Explore → Reflect | Six topics (partial writes/atomicity, state tracking, error classes/retries, key layout, concurrency with measured throughput, live vs backfill). Proposed, challenged (crash between land and record, overlapping runs, lost files), wrote ADR-0002 and ADR-0003. Learner chose to have the agent write all code: `gh-ingest` CLI (backfill/live/status/scrub/quarantine), 67 offline tests. Break it: kill -9 ×3 byte-identical; fixed temp-file leakage; added quarantine; overlap gave 10 downloads for 9 hours. Found the 10-hour 2020-06-10 gap. **Module 1 complete.** |
-| 2026-12-23 | 2 | Explore → Challenge | Fixed the backfill stop (55-h real gap → ADR-0004 canary probe; empty hour → ADR-0005), restarted full backfill. Five topics with measurements (JSON vs Parquet, flattening, small files). Kept cloud open. Proposed Parquet + Iceberg + SQLite catalog, `day(created_at)`, 512 MB, day writes, state-driven compaction, 7-day retention, typed envelope + JSON payload. Challenge added rescue column, exact-file compaction, lateness window, SHA-keyed raw→bronze reconciliation. |
+| 2026-12-23 | 2 | Explore → Build | Fixed the backfill stop (55-h real gap → ADR-0004 canary probe; empty hour → ADR-0005), restarted full backfill. Five topics with measurements (JSON vs Parquet, flattening, small files). Kept cloud open. Proposed Parquet + Iceberg + SQLite catalog, `day(created_at)`, 512 MB, day writes, state-driven compaction, 7-day retention, typed envelope + JSON payload. Challenge added rescue column, exact-file compaction, lateness window, SHA-keyed raw→bronze reconciliation. Decided ADR-0006/7/8; built bronze with PyIceberg + DuckDB (committed), then reopened the engine: ADR-0009 PySpark + streaming checkpoints; rewrote bronze, WAP branch publish, re-measured (disk-bound, not faster). |

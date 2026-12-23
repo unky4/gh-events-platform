@@ -1,6 +1,6 @@
 # 0006. Bronze storage: Parquet files, Apache Iceberg tables, SQLite catalog locally
 
-- **Status:** Accepted
+- **Status:** Accepted; writer and catalog implementation superseded by [0009](0009-bronze-on-pyspark.md)
 - **Date:** 2026-12-23
 - **Module:** 2
 
