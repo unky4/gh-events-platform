@@ -1,6 +1,6 @@
 # 0002. Raw zone: key layout and write protocol
 
-- **Status:** Accepted
+- **Status:** Accepted; the "line count > 0" rule is refined by [0005](0005-empty-source-hours-are-missing.md)
 - **Date:** 2026-12-21
 - **Module:** 1
 

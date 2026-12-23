@@ -24,7 +24,7 @@ from gh_events.ingest.http import FetchResult, fetch_to_file
 from gh_events.ingest.models import ManifestRecord, Status
 from gh_events.ingest.policy import Outcome
 from gh_events.ingest.storage import AlreadyExistsError, Storage
-from gh_events.ingest.validate import ValidationError, validate_stream
+from gh_events.ingest.validate import EmptySourceError, ValidationError, validate_stream
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,9 @@ def ingest_hour(
                 try:
                     with tmp.open("rb") as f:
                         facts = validate_stream(f, result.content_length)
+                except EmptySourceError:
+                    outcome = Outcome.MISSING  # the source has no events for this hour: like a 404 (ADR-0005)
+                    last_error = "source served an empty file (valid gzip, 0 lines)"
                 except ValidationError as e:
                     outcome = Outcome.RETRY  # a broken download is a transfer problem: retry
                     last_error = f"validation failed: {e}"
@@ -84,10 +87,10 @@ def ingest_hour(
 
         if outcome in (Outcome.NOT_YET_AVAILABLE, Outcome.MISSING):
             status = Status(outcome.value)
-            log.info("%s: 404 → %s", url, status)
+            log.info("%s: %s → %s", url, last_error, status)
             return write_record(
                 storage,
-                base.evolve(status=status, attempts=attempts, last_error="HTTP 404", last_checked_at=now),
+                base.evolve(status=status, attempts=attempts, last_error=last_error, last_checked_at=now),
             )
         if outcome is Outcome.GIVE_UP:
             break

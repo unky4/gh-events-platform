@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 
 from gh_events.ingest.http import FetchResult
@@ -16,7 +16,8 @@ MISSING_RECHECK = timedelta(days=7)
 BACKOFF_BASE = 1.0  # seconds
 BACKOFF_CAP = 60.0
 STALE_TEMP_AGE = timedelta(hours=2)  # temp files untouched this long were abandoned by a killed run
-CIRCUIT_BREAKER_THRESHOLD = 24  # consecutive hours past grace that return 404 → probably our bug
+CIRCUIT_BREAKER_THRESHOLD = 24  # consecutive hours past grace that return 404 → probe a canary (ADR-0004)
+CANARY_HOUR = datetime(2015, 1, 1, 0, tzinfo=timezone.utc)  # known to exist; used if the run has no done hour yet
 
 TRANSIENT_STATUSES = {408, 425, 429}
 
