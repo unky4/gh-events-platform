@@ -4,10 +4,10 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 2 — Storage layout and table formats. **Phase: Decide complete (ADR-0006–0008 accepted) → next: Build**. Branch `m2-storage`.
+- **Module:** 2 — Storage layout and table formats. **Phase: Build done (core) → next: Break it** (learner decides). Branch `m2-storage`.
 - **Last session:** 2026-12-23
-- **Next step:** Decide phase: write ADRs for file+table format+catalog, partitioning+file sizing/compaction, bronze schema+reconciliation
-  (numbering continues at 0006). Then Build. Full backfill is running in the background (log `full-backfill-20261223-0440.log` on the HDD).
+- **Next step:** Break it (kill a write midway: plain Parquet vs Iceberg; hourly vs daily partitions; time travel rollback;
+  measure lateness N). Then Reflect. Full bronze build not started yet (est. ~6–7 days on the HDD). Full backfill is running in the background (log `full-backfill-20261223-0440.log` on the HDD).
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
   discussion, decisions, ADRs and interview explanations. Deliberate deviation from AGENTS.md §4, chosen by the learner.
 
@@ -95,6 +95,18 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   One 96 MB file was *slower* for heavy scans than 10–100 files (too few row groups → idle cores).
 - DuckDB 2.0.1 in `.venv` (API change: relations have no `fetchone()`). DuckDB can **write** Iceberg only via a REST catalog on object storage;
   it reads local Iceberg. Machine: 62 GB RAM, 12 cores.
+
+## Build results (Module 2, 2026-12-23)
+
+- `gh-bronze` CLI (build / status / maintain / rebuild-ledger) in `src/gh_events/bronze/`; 17 new offline tests (90 total).
+- PyIceberg 0.12: transactions, overwrite/delete by filter, **native conflict validation** (tested scenario 2), expire_snapshots ✅;
+  no compaction, no orphan removal, **no streaming into partitioned tables** → size-batched appends (ADR-0007 notes).
+  Needs `pyiceberg-core` for `day()` writes. `write.target-file-size-bytes` is measured in **Arrow** bytes → set to 5 GB for ~512 MB Parquet.
+- Parser: DuckDB `json_transform` (one parse per line), 18 s → **7 s per 2024 hour**. Every raw line is accounted for (rows + quarantine = manifest line count).
+- First real days: 2024-03-14 (6.2M rows) and 03-15 (4.9M): **~260 s/day, 4 files of 422–520 MB each, peak RAM 17 GB**.
+  Flushing *after* crossing the batch limit produced tiny leftover files → flush *before* exceeding.
+- **Done when:** one-day query read 4 files (its partition only); **0.02 s bronze vs 46.6 s raw json.gz**.
+- Envelope subkeys profiled: `actor.display_login` appears from 2016 (NULL in 2015). Full build estimate: ~2,200 "2024-day equivalents" × 260 s ≈ 6–7 days.
 
 ## Decisions (accepted in ADR-0001 and docs/requirements.md, 2026-12-20)
 

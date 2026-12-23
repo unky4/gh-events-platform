@@ -89,6 +89,25 @@ progress are never deleted); **expire snapshots explicitly after any planned ful
   - Lateness measurement shows events often far outside their file's hour → reconsider file-time partitioning.
   - Live volume recovers or collapses further → partition evolution.
 
+## Implementation notes (added 2026-12-23, Build; the decision is unchanged)
+
+- PyIceberg 0.12 cannot stream into a partitioned table: each append needs a fully materialised Arrow table,
+  and Arrow takes **~10× the Parquet size** (one 2024 hour: 96 MB Parquet → 980 MB Arrow). A whole 2024 day
+  would need ~24 GB. So a day's single commit is fed by **size-batched appends**: hours are gathered until
+  ~512 MB of Parquet-equivalent (~5 GB Arrow; ~5 hours in 2024, a whole day in 2015), appended, and the
+  transaction commits once at the end. Memory stays bounded; files stay right-sized.
+- PyIceberg validates concurrent commits natively: on conflict it re-applies an overwrite only if no data
+  matching its filter was added meanwhile, otherwise it raises `ValidationException` (tested). This is the
+  "replace exact files, abort otherwise" rule above. Compaction and orphan-file removal are not built in;
+  we implement them (compaction = overwrite of a settled day in one commit).
+- PyIceberg 0.12 measures `write.target-file-size-bytes` in in-memory Arrow bytes, not Parquet bytes
+  (documented, apache/iceberg-python#2998). With the measured ~10× ratio, the property is set to ~5 GB so
+  files land at ~512 MB on disk. Only our code writes bronze; revisit when PyIceberg measures on-disk bytes.
+- First real day (2024-03-14, 24 hours, 6.2M rows): 273 s, files ~460–530 MB, **peak memory 17 GB**
+  (PyIceberg copies a batch while splitting it by partition, ~3× the batch). Appends are sized at 90% of the
+  writer target so each append makes exactly one file. Lowering the batch is the knob if memory gets tight
+  (smaller files in exchange).
+
 ## How I'd explain this in an interview
 
 Bronze is partitioned by event day, because queries filter on event time and daily partitions give healthy
