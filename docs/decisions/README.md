@@ -17,5 +17,10 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0005](0005-empty-source-hours-are-missing.md) | Empty source files are treated as missing hours | Accepted | 1→2 |
 | [0006](0006-bronze-file-format-table-format-and-catalog.md) | Bronze storage: Parquet, Apache Iceberg, SQLite catalog locally | Accepted (writer superseded by 0009) | 2 |
 | [0007](0007-bronze-partitioning-file-sizing-and-compaction.md) | Bronze partitioning, file sizing and table maintenance | Accepted (impl. notes superseded by 0009) | 2 |
-| [0008](0008-bronze-schema-and-raw-to-bronze-reconciliation.md) | Bronze schema, schema drift and raw→bronze reconciliation | Accepted (ledger superseded by 0009) | 2 |
+| [0008](0008-bronze-schema-and-raw-to-bronze-reconciliation.md) | Bronze schema, schema drift and raw→bronze reconciliation | Accepted (ledger superseded by 0009; amended by 0010) | 2 |
 | [0009](0009-bronze-on-pyspark.md) | Bronze is written with PySpark; new raw files found with streaming checkpoints | Accepted | 2 |
+| [0010](0010-bronze-source-line-number.md) | Bronze records the raw line number of every row | Accepted | 3 |
+| [0011](0011-silver-schema.md) | Silver schema: a common events table plus per-type tables | Accepted | 3 |
+| [0012](0012-silver-schema-drift-policy.md) | Silver schema-drift policy: versioned mappings, contract + baseline, tiered audit | Accepted | 3 |
+| [0013](0013-silver-dedup-and-day-replace.md) | Silver dedup and re-runs: dedup on event_id, replace whole days | Accepted | 3 |
+| [0014](0014-silver-on-pyspark.md) | Silver is built with PySpark | Accepted | 3 |

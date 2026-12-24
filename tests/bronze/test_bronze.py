@@ -5,6 +5,7 @@ import pytest
 from pyspark.sql import SparkSession
 
 from gh_events.bronze import write
+from gh_events.ingest import keys
 from gh_events.ingest.models import Status
 
 from .conftest import NOW, event, rows, utc
@@ -165,3 +166,54 @@ def test_concurrent_commit_on_main_fails_the_publish_and_a_rerun_recovers(spark,
     write.rebuild(spark, lake.bronze, [DAY[0]])
     assert len(rows(spark, table)) == 6
     assert [r.name for r in spark.sql(f"SELECT name FROM {table}.refs").collect()] == ["main"]
+
+
+# --- raw line numbers (ADR-0010) -------------------------------------------------------------------------
+
+def _raw_lines(lake, hour):
+    import gzip
+    return gzip.decompress(lake.storage.path(keys.raw_key(hour)).read_bytes()).decode().split("\n")[:-1]
+
+
+def test_every_row_and_quarantined_line_records_its_raw_line_number(spark, lake):
+    # several small files in one batch (Spark packs them into shared tasks), with bad lines in the middle
+    lake.land(DAY[0], [event(1, DAY[0]), "", event(2, DAY[0]), "{not json", event(3, DAY[0])])
+    lake.land_events(DAY[1], 50, offset=100)
+    lake.land(DAY[2], ["{also bad", event(300, DAY[2]), event(300, DAY[2])])  # a duplicate, like the real source
+    paths = [str(lake.storage.path(keys.raw_key(h))) for h in DAY]
+    assert spark.read.text(paths).rdd.getNumPartitions() < len(paths)  # the case under test: files share a task
+    build(spark, lake)
+    for r in rows(spark, lake.bronze.events):
+        line = _raw_lines(lake, r._source_hour.replace(tzinfo=timezone.utc))[r._source_line - 1]  # sed -n '<n>p'
+        assert json.loads(line)["id"] == r.id
+    q = {(r._source_hour.hour, r._source_line): r.line for r in rows(spark, lake.bronze.quarantine)}
+    assert q == {(0, 2): "", (0, 4): "{not json", (2, 1): "{also bad"}
+    dup = rows(spark, lake.bronze.events, "id = '1300'", "_source_line")
+    assert [r._source_line for r in dup] == [2, 3]  # the copies are now distinguishable
+    keys_ = spark.sql(f"SELECT count(*) n, count(DISTINCT _source_hour, _source_line) d FROM {lake.bronze.events}").first()
+    assert keys_.n == keys_.d
+
+
+def test_line_numbers_are_the_same_after_a_rebuild(spark, lake):
+    lake.land_events(H, 20)
+    build(spark, lake)
+    before = sorted((r.id, r._source_line) for r in rows(spark, lake.bronze.events))
+    write.rebuild(spark, lake.bronze, [H])
+    assert sorted((r.id, r._source_line) for r in rows(spark, lake.bronze.events)) == before
+
+
+def test_table_made_before_adr_0010_gets_the_column(spark, lake):
+    from gh_events.bronze.schema import create_tables
+    for t in (lake.bronze.events, lake.bronze.quarantine):
+        spark.sql(f"ALTER TABLE {t} DROP COLUMN _source_line")
+    create_tables(spark, lake.bronze)
+    for t in (lake.bronze.events, lake.bronze.quarantine):
+        cols = spark.table(t).columns
+        assert cols[cols.index("_source_hour") + 1] == "_source_line"
+
+
+def test_non_contiguous_read_fails_instead_of_writing_wrong_line_numbers():
+    ok = {H: {"lines": 3, "first_pos": 10, "last_pos": 12}}
+    write._check_contiguous(ok)
+    with pytest.raises(write.BatchFailed, match="not read contiguously"):
+        write._check_contiguous({H: {"lines": 3, "first_pos": 10, "last_pos": 99}})

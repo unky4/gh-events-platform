@@ -45,6 +45,7 @@ EVENTS_COLUMNS = f"""
     payload STRING COMMENT 'JSON text, parsed per event type in silver',
     _rescued STRING COMMENT 'JSON of keys not in this schema (top level or inside actor/repo/org); NULL if none',
     _source_hour TIMESTAMP COMMENT 'raw file hour this row came from; unit of re-runs',
+    _source_line BIGINT COMMENT '1-based line in the decompressed raw file (ADR-0010)',
     _source_sha256 STRING COMMENT 'SHA-256 of that raw file (raw manifest)',
     _ingested_at TIMESTAMP COMMENT 'when bronze wrote the row'
 """
@@ -53,6 +54,7 @@ QUARANTINE_COLUMNS = """
     line STRING COMMENT 'the raw line, unchanged',
     reason STRING,
     _source_hour TIMESTAMP,
+    _source_line BIGINT COMMENT '1-based line in the decompressed raw file (ADR-0010)',
     _source_sha256 STRING,
     _ingested_at TIMESTAMP
 """
@@ -95,3 +97,8 @@ def create_tables(spark, bronze: Bronze) -> None:
     spark.sql(f"CREATE TABLE IF NOT EXISTS {bronze.quarantine} ({QUARANTINE_COLUMNS}) USING iceberg TBLPROPERTIES ({props})")
     for table in (bronze.events, bronze.quarantine):  # existing tables get property changes too (idempotent)
         spark.sql(f"ALTER TABLE {table} SET TBLPROPERTIES ({props})")
+        # ADR-0010 added _source_line: tables made before it get the column (metadata only; old rows read NULL
+        # until their hours are rebuilt)
+        if "_source_line" not in spark.table(table).columns:
+            spark.sql(f"ALTER TABLE {table} ADD COLUMN _source_line BIGINT "
+                      f"COMMENT '1-based line in the decompressed raw file (ADR-0010)' AFTER _source_hour")

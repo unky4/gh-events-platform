@@ -1,7 +1,4 @@
-"""Fixtures: one local Spark session for all bronze tests; per test a fresh namespace and a tiny raw zone.
-
-The Iceberg and SQLite jars must be in the Ivy cache (~/.ivy2), downloaded once by any first Spark run.
-"""
+"""Fixtures: per test a fresh bronze namespace and a tiny raw zone (the Spark session is in tests/conftest.py)."""
 
 from __future__ import annotations
 
@@ -13,7 +10,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from gh_events.bronze.schema import Bronze, create_tables
-from gh_events.bronze.spark import build_session
 from gh_events.ingest import keys
 from gh_events.ingest.ingest import write_record
 from gh_events.ingest.models import ManifestRecord, Status
@@ -68,18 +64,6 @@ class Lake:
 
     def land_events(self, hour, n, offset=0):
         return self.land(hour, [event(offset + i, hour + timedelta(minutes=i % 60)) for i in range(n)])
-
-
-@pytest.fixture(scope="session")
-def lakehouse(tmp_path_factory):
-    return tmp_path_factory.mktemp("lakehouse")
-
-
-@pytest.fixture(scope="session")
-def spark(lakehouse):
-    session = build_session(lakehouse, master="local[2]", driver_memory="2g", shuffle_partitions=2, app="gh-bronze-tests")
-    yield session
-    session.stop()
 
 
 @pytest.fixture

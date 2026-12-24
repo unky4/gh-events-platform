@@ -1,7 +1,8 @@
 """Raw lines → bronze rows or quarantined lines, as Spark DataFrames (ADR-0008, ADR-0009).
 
-Input: a DataFrame of raw lines with ``value`` (the line) and ``_source_file`` (its path).
-Output: one DataFrame with every line, carrying either the typed columns or a quarantine ``reason``.
+Input: a DataFrame of raw lines with ``value`` (the line) and ``_source_file`` (its path), straight from the scan.
+Output: one DataFrame with every line, carrying either the typed columns or a quarantine ``reason``, plus
+``_read_pos``: a read-order position from which ``write.py`` derives each line's number (ADR-0010).
 
 Quarantine reasons, first match wins: empty line, invalid JSON (or not a JSON object), missing id/type/created_at,
 uncastable created_at, uncastable value (a present value that doesn't fit its column type; a JSON null is fine).
@@ -79,6 +80,9 @@ def parse_lines(lines: DataFrame) -> DataFrame:
                for obj in KNOWN_SUB}
     return (
         lines
+        # Must be the first step after the scan: inside one task the id rises by exactly 1 per row, in read order,
+        # and a gzip file is never split across tasks. See write.process_batch for how it becomes a line number.
+        .withColumn("_read_pos", F.monotonically_increasing_id())
         .withColumn("top_keys", F.json_object_keys("value"))
         .withColumn("top", F.from_json("value", _TOP, _OPTS))
         .withColumn("_source_hour", source_hour(F.col("_source_file")))
@@ -89,6 +93,6 @@ def parse_lines(lines: DataFrame) -> DataFrame:
             top["public"].alias("public"), *(structs[obj].alias(obj) for obj in KNOWN_SUB),
             top["payload"].alias("payload"),
             F.when(reason.isNull(), _rescued(F.col("value"), keys, sub_text)).alias("_rescued"),
-            "_source_hour",
+            "_source_hour", "_read_pos",
         )
     )

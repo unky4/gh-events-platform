@@ -9,6 +9,7 @@
 2. joins each hour's SHA-256 and line count from the raw manifest; an hour without a ``done`` record fails the batch,
 3. checks that the number of lines read per hour equals the manifest's line count; a mismatch fails the batch
    (raw was validated when it landed, so a mismatch means raw changed underneath us: a human must look),
+   and numbers every line (``_source_line``, ADR-0010, see ``_check_contiguous``),
 4. replaces those hours in both tables with Write-Audit-Publish on an Iceberg branch (``_replace_hours``):
    delete the hours and append the new rows on a branch, then fast-forward ``main`` in one atomic switch.
    A batch retried after a crash rewrites the same hours instead of duplicating them.
@@ -61,8 +62,19 @@ def _manifest_facts(spark: SparkSession, bronze: Bronze, hours: list[datetime]) 
 
 
 EVENT_COLS = ("id", "type", "created_at", "public", "actor", "repo", "org", "payload", "_rescued",
-              "_source_hour", "_source_sha256", "_ingested_at")
-QUARANTINE_COLS = ("line", "reason", "_source_hour", "_source_sha256", "_ingested_at")
+              "_source_hour", "_source_line", "_source_sha256", "_ingested_at")
+QUARANTINE_COLS = ("line", "reason", "_source_hour", "_source_line", "_source_sha256", "_ingested_at")
+
+
+def _check_contiguous(counts: dict) -> None:
+    """``_source_line`` = read position − the file's first position + 1 is right only if each file's lines sit
+    contiguously in one task (a gzip file is never split; Spark may pack several small files into one task, one
+    after another). Then positions span exactly ``lines`` values. Anything else fails loudly, never writes
+    wrong line numbers."""
+    for hour, c in counts.items():
+        if c["last_pos"] - c["first_pos"] + 1 != c["lines"]:
+            raise BatchFailed(f"{hour:%Y-%m-%dT%H}: its lines were not read contiguously, so line numbers "
+                              f"can't be derived (ADR-0010); this needs a code fix, not a re-run")
 
 
 WRITE_BRANCH = "bronze_write"
@@ -111,6 +123,8 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
             F.count("*").alias("lines"),
             F.count("reason").alias("quarantined"),
             F.count(F.when(F.col("reason").isNull(), F.col("_rescued"))).alias("rescued"),
+            F.min("_read_pos").alias("first_pos"),
+            F.max("_read_pos").alias("last_pos"),
         ).collect()}
         if not counts:
             return {"hours": 0, "rows": 0, "quarantined": 0}
@@ -121,9 +135,14 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
             if got != f["expected_lines"]:
                 raise BatchFailed(f"{f['_source_hour']:%Y-%m-%dT%H}: read {got} lines, raw manifest says "
                                   f"{f['expected_lines']}; run `gh-ingest scrub` on that hour")
+        _check_contiguous(counts)
+        first_pos = spark.createDataFrame([(h, counts[h]["first_pos"]) for h in hours],
+                                          "_source_hour timestamp, _first_pos bigint")
 
         now = F.lit(datetime.now(timezone.utc).replace(tzinfo=None)).cast("timestamp")
-        enriched = parsed.join(F.broadcast(facts.drop("expected_lines")), "_source_hour")
+        enriched = (parsed.join(F.broadcast(facts.drop("expected_lines")), "_source_hour")
+                    .join(F.broadcast(first_pos), "_source_hour")
+                    .withColumn("_source_line", F.col("_read_pos") - F.col("_first_pos") + 1))
         _replace_hours(enriched.where(F.col("reason").isNull()).select(*EVENT_COLS[:-1], now.alias("_ingested_at")),
                        bronze.events, hours)
         _replace_hours(enriched.where(F.col("reason").isNotNull()).select(*QUARANTINE_COLS[:-1], now.alias("_ingested_at")),

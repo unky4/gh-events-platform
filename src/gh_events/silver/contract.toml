@@ -1,0 +1,119 @@
+# Silver mapping contract (ADR-0011, ADR-0012).
+#
+# What silver expects from each in-scope event type: its payload versions (detected by *shape*, i.e. which keys
+# are present, never by date), the action vocabulary, and the fields silver extracts with their JSON types.
+# A change here is a reviewed change to silver's meaning: keep it in the same PR as the mapping or test it needs.
+#
+# Versions are shapes, not eras: a version is a set of extracted fields. E.g. `author_association` exists only
+# from 2018 to ~Sep 2025, so 2015 and late-2025 comments share a version. Rules are tried in order; the first
+# match wins; a row that matches none is `unknown` (kept, counted, payload columns NULL).
+#
+# Field types: bigint, int, boolean, string (JSON numbers/booleans/strings), timestamp (a JSON string, parsed),
+# present (true when the key exists and is not null; for flags like "this issue is a pull request").
+# Paths are dotted, relative to `payload`. Profiled on 8 sample hours, 2015-03 → 2026-06 (LEARNING_LOG, M3).
+
+# Every type seen 2015 → 2026-06. Anything else is reported as an unknown event type (still kept in `events`).
+known_event_types = [
+    "CommitCommentEvent", "CreateEvent", "DeleteEvent", "DiscussionEvent", "ForkEvent", "GollumEvent",
+    "IssueCommentEvent", "IssuesEvent", "MemberEvent", "PublicEvent", "PullRequestEvent",
+    "PullRequestReviewCommentEvent", "PullRequestReviewEvent", "PushEvent", "ReleaseEvent", "WatchEvent",
+]
+
+[types.PushEvent]
+table = "push_events"
+versions = [
+    { name = "v1", require = ["commits"] },                     # until ~Sep 2025
+    { name = "v2", require = ["head"], forbid = ["commits"] },  # commits, size, distinct_size gone (Oct 2025)
+]
+[types.PushEvent.fields]
+push_id = { path = "push_id", type = "bigint" }
+ref = { path = "ref", type = "string" }
+head_sha = { path = "head", type = "string" }
+before_sha = { path = "before", type = "string" }
+commit_count = { path = "size", type = "int" }
+distinct_commit_count = { path = "distinct_size", type = "int" }
+
+# One row per commit of a v1 push (Q1: AI trailers live in the message). Author name/email deliberately left out.
+[types.PushEvent.children.push_commits]
+array = "commits"
+[types.PushEvent.children.push_commits.fields]
+commit_sha = { path = "sha", type = "string" }
+message = { path = "message", type = "string" }
+is_distinct = { path = "distinct", type = "boolean" }
+
+[types.PullRequestEvent]
+table = "pull_request_events"
+actions = ["opened", "closed", "reopened", "assigned", "unassigned", "labeled", "unlabeled", "merged"]
+versions = [
+    { name = "v1", require = ["pull_request.created_at"] },  # full 48-field object, until ~Sep 2025
+    # 5 fields (id, number, url, head, base); merges are a separate `merged` action from 2026 (merged_at derived)
+    { name = "v2", require = ["pull_request.id", "pull_request.head"], forbid = ["pull_request.created_at"] },
+]
+[types.PullRequestEvent.fields]
+action = { path = "action", type = "string" }
+pr_number = { path = "number", type = "bigint" }
+pr_id = { path = "pull_request.id", type = "bigint" }
+head_ref = { path = "pull_request.head.ref", type = "string" }
+head_sha = { path = "pull_request.head.sha", type = "string" }
+base_ref = { path = "pull_request.base.ref", type = "string" }
+title = { path = "pull_request.title", type = "string" }
+body = { path = "pull_request.body", type = "string" }
+pr_state = { path = "pull_request.state", type = "string" }
+is_draft = { path = "pull_request.draft", type = "boolean" }
+is_merged = { path = "pull_request.merged", type = "boolean" }
+merged_at = { path = "pull_request.merged_at", type = "timestamp" }
+pr_created_at = { path = "pull_request.created_at", type = "timestamp" }
+closed_at = { path = "pull_request.closed_at", type = "timestamp" }
+pr_author_id = { path = "pull_request.user.id", type = "bigint" }
+pr_author_type = { path = "pull_request.user.type", type = "string" }
+additions = { path = "pull_request.additions", type = "int" }
+deletions = { path = "pull_request.deletions", type = "int" }
+changed_files = { path = "pull_request.changed_files", type = "int" }
+
+[types.CreateEvent]
+table = "create_events"
+versions = [{ name = "v1", require = ["ref_type"] }]  # `full_ref` added Oct 2025: additive, NULL before
+[types.CreateEvent.fields]
+ref = { path = "ref", type = "string" }
+ref_type = { path = "ref_type", type = "string" }
+full_ref = { path = "full_ref", type = "string" }
+default_branch = { path = "master_branch", type = "string" }
+
+[types.IssuesEvent]
+table = "issues_events"
+actions = ["opened", "closed", "reopened", "assigned", "unassigned", "labeled", "unlabeled"]
+versions = [
+    { name = "v1", require = ["issue.id", "issue.author_association"] },  # 2018 → ~Sep 2025
+    { name = "v2", require = ["issue.id"], forbid = ["issue.author_association"] },  # before 2018, from Oct 2025
+]
+[types.IssuesEvent.fields]
+action = { path = "action", type = "string" }
+issue_id = { path = "issue.id", type = "bigint" }
+issue_number = { path = "issue.number", type = "bigint" }
+issue_state = { path = "issue.state", type = "string" }
+issue_author_id = { path = "issue.user.id", type = "bigint" }
+issue_author_type = { path = "issue.user.type", type = "string" }
+author_association = { path = "issue.author_association", type = "string" }
+issue_created_at = { path = "issue.created_at", type = "timestamp" }
+issue_closed_at = { path = "issue.closed_at", type = "timestamp" }
+is_pull_request = { path = "issue.pull_request", type = "present" }
+
+[types.IssueCommentEvent]
+table = "issue_comment_events"
+actions = ["created"]
+versions = [
+    { name = "v1", require = ["comment.id", "comment.author_association"] },  # 2018 → ~Sep 2025
+    { name = "v2", require = ["comment.id"], forbid = ["comment.author_association"] },  # before 2018, from Oct 2025
+]
+[types.IssueCommentEvent.fields]
+action = { path = "action", type = "string" }
+comment_id = { path = "comment.id", type = "bigint" }
+comment_author_id = { path = "comment.user.id", type = "bigint" }
+comment_author_type = { path = "comment.user.type", type = "string" }
+comment_author_association = { path = "comment.author_association", type = "string" }
+comment_created_at = { path = "comment.created_at", type = "timestamp" }
+issue_id = { path = "issue.id", type = "bigint" }
+issue_number = { path = "issue.number", type = "bigint" }
+issue_author_id = { path = "issue.user.id", type = "bigint" }
+issue_created_at = { path = "issue.created_at", type = "timestamp" }
+is_pull_request = { path = "issue.pull_request", type = "present" }

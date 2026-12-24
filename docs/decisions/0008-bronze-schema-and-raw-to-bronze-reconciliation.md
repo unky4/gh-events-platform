@@ -1,6 +1,6 @@
 # 0008. Bronze schema, schema drift and raw→bronze reconciliation
 
-- **Status:** Accepted; the ledger as planner superseded by [0009](0009-bronze-on-pyspark.md)
+- **Status:** Accepted; the ledger as planner superseded by [0009](0009-bronze-on-pyspark.md); `_source_line` column added by [0010](0010-bronze-source-line-number.md)
 - **Date:** 2026-12-23
 - **Module:** 2
 
