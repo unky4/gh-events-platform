@@ -3,13 +3,18 @@ name = "gh-events"
 version = "0.1.0"
 description = "Batch data platform on GH Archive: idempotent ingestion, lakehouse tables, analytics"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "duckdb>=2.0",
+    # ADR-0009: Iceberg 1.11 ships Spark runtimes up to 4.1; the matching jars are pinned in bronze/spark.py
+    "pyspark>=4.1,<4.2",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
 [project.scripts]
 gh-ingest = "gh_events.ingest.cli:main"
+gh-bronze = "gh_events.bronze.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]

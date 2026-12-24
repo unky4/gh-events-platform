@@ -1,6 +1,6 @@
 # 0003. Ingestion state, retries and run planning
 
-- **Status:** Accepted
+- **Status:** Accepted; circuit-breaker rule superseded by [0004](0004-circuit-breaker-canary-probe.md)
 - **Date:** 2026-12-21
 - **Module:** 1
 

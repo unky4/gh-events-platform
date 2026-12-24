@@ -61,3 +61,13 @@ class FakeFetch:
 def storage(tmp_path) -> LocalStorage:
     return LocalStorage(tmp_path / "lake")
 
+
+
+@pytest.fixture(autouse=True)
+def no_live_probe(monkeypatch):
+    """Tests never touch the live source: a breaker that forgets to inject a probe fails loudly."""
+
+    def refuse(url):
+        raise AssertionError(f"test tried a live HEAD request to {url}; inject a probe")
+
+    monkeypatch.setattr("gh_events.ingest.run.head_status", refuse)

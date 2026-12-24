@@ -4,10 +4,13 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 1 — Ingestion and the raw zone ✅ **complete** (Explore → Propose → Challenge → Decide → Build → Break it → Reflect)
-- **Last session:** 2026-12-21
-- **Next step:** Merge `m1-ingestion` into `main`, then start **Module 2 — Storage layout and table formats**
-  (Explore and discuss). Read the Module 2 sections of the curriculum and teacher notes first.
+- **Module:** 2 — Storage layout and table formats. **Complete (2026-12-24)**, merged to `main`. Next: Module 3 (Explore).
+- **Last session:** 2026-12-24
+- **Next step:** start Module 3: create its branch from `main`, read its curriculum and teacher-notes sections.
+  Full bronze build (`gh-bronze build`) not started yet (est. ~6–7 days on the HDD; better after the raw backfill ends).
+  4 orphan files from Break it exp. 1 remain in day 2024-03-13; `gh-bronze maintain` removes them from 2026-12-26 (3-day rule;
+  Iceberg itself refuses < 24 h). Old PyIceberg lakehouse moved aside to `lakehouse.pyiceberg-20261223` on the HDD.
+  Full backfill running in the background (log `full-backfill-20261223-0440.log` on the HDD).
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
   discussion, decisions, ADRs and interview explanations. Deliberate deviation from AGENTS.md §4, chosen by the learner.
 
@@ -66,6 +69,13 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Download speed from GH Archive: **one stream ~30 MB/s, four streams ~75 MB/s** (near the 854 Mbit/s line).
   2 workers ≈ 50–55 MB/s → full 4.8 TB backfill ≈ 24–27 h, resumable across sessions.
 - **Missing hours: `2020-06-10` 12:00–21:00 is a 10-hour gap** (all 404), not just hour 15.
+- **Pilot (March 2024, 744 h) to `/media/Storage_HDD/Post_Doc/GH_archive/`:** all `done`, 64 GB, 159.5M events
+  (median 213k/hour). Took 80 min = **~14 MB/s**: the HDD is mounted via `ntfs-3g` (FUSE) and writes only
+  ~28.6 MB/s with fsync; each file is also read back for validation (~4 s per 131 MB). Full history at this rate ≈ 4 days.
+  Options: validate while streaming (code), kernel `ntfs3` driver (system change), or accept.
+- **`2024-03-12T23` has 104k events**, about half its neighbours and the same hour on other days (180–257k).
+  The file is complete (Content-Length + CRC passed), so it is a **partial hour at the source**. Lesson:
+  a *complete file* is not a *complete hour*. Ingestion keeps it as-is; Module 6 volume checks should flag such hours.
 - Hard links work on the SSD and HDD (NTFS via FUSE, `fuseblk`), so local write-once via `os.link` is possible.
 - Break it results:
   - kill -9 ×3 during a 2024 backfill → raw and manifest **byte-identical** to a clean run. Found **orphaned
@@ -74,6 +84,32 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
     `scrub` catches it → `corrupt`. Added `gh-ingest quarantine` (move, never delete; mark `lost`; restore verified by SHA-256).
   - Two overlapping backfills (6 shared-range hours) → 9 correct files, **10 downloads not 12**: check-first
     skips hours the other run already landed; only hours in flight at the same moment are downloaded twice.
+
+## Facts measured in Module 2 (2026-12-23)
+
+- **First full backfill** (2026-12-21→22, ~16 h) landed 2015-01-01 → 2020-08-21 (+ March 2024 pilot), ~935 GB, then the circuit breaker
+  stopped it. Cause: a real **55-hour source gap, 2020-08-21T09 → 2020-08-23T15** (HEAD-verified). Other gaps: 22 h (2019-09-12/13),
+  10 h (2020-06-10), several 1–2 h. Fixed by ADR-0004 (canary probe); restart 2026-12-23 04:40, 54,787 hours due, canary passed on the real gap.
+- **`2016-01-28T01` is a 20-byte valid, empty gzip** at the source (200, last modified 2018) → ADR-0005: treated as `missing`.
+- One 2024 hour (304,768 events): **json.gz 132 MB, Parquet zstd 96 MB**; queries **1.6 s (JSON) vs 3–55 ms (Parquet)**.
+  `payload` = **88%** of Parquet bytes; `type` 0.09 MB (≈15 distinct values, dictionary encoding).
+- `repo` as JSON 4.65 MB vs typed `repo_name` 2.48 MB / `repo_id` 0.93 MB; distinct-repo query 47 → 14 → 6 ms. 87,702 distinct repos in one hour.
+- **Small files** (same hour split into N files, local SSD): `count by type` 3 ms (1 file) → 839 ms (10,000 files of 20 KB); total size 96 → 197 MB.
+  One 96 MB file was *slower* for heavy scans than 10–100 files (too few row groups → idle cores).
+- DuckDB 2.0.1 in `.venv` (API change: relations have no `fetchone()`). DuckDB can **write** Iceberg only via a REST catalog on object storage;
+  it reads local Iceberg. Machine: 62 GB RAM, 12 cores.
+
+## Build results (Module 2, 2026-12-23)
+
+- `gh-bronze` CLI (build / status / maintain / rebuild-ledger) in `src/gh_events/bronze/`; 17 new offline tests (90 total).
+- PyIceberg 0.12: transactions, overwrite/delete by filter, **native conflict validation** (tested scenario 2), expire_snapshots ✅;
+  no compaction, no orphan removal, **no streaming into partitioned tables** → size-batched appends (ADR-0007 notes).
+  Needs `pyiceberg-core` for `day()` writes. `write.target-file-size-bytes` is measured in **Arrow** bytes → set to 5 GB for ~512 MB Parquet.
+- Parser: DuckDB `json_transform` (one parse per line), 18 s → **7 s per 2024 hour**. Every raw line is accounted for (rows + quarantine = manifest line count).
+- First real days: 2024-03-14 (6.2M rows) and 03-15 (4.9M): **~260 s/day, 4 files of 422–520 MB each, peak RAM 17 GB**.
+  Flushing *after* crossing the batch limit produced tiny leftover files → flush *before* exceeding.
+- **Done when:** one-day query read 4 files (its partition only); **0.02 s bronze vs 46.6 s raw json.gz**.
+- Envelope subkeys profiled: `actor.display_login` appears from 2016 (NULL in 2015). Full build estimate: ~2,200 "2024-day equivalents" × 260 s ≈ 6–7 days.
 
 ## Decisions (accepted in ADR-0001 and docs/requirements.md, 2026-12-20)
 
@@ -104,6 +140,24 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - **Reconciliation:** existence check every run (`lost`), integrity scrub monthly / on demand.
 - **Concurrency:** 2 workers by default, safe-not-optimised under overlap (no locks).
 - **Planning:** one `ingest_hour(hour, now)`, two planners (backfill range, live up to latest expected hour).
+
+## Decisions (Module 2, proposed + challenged 2026-12-23; ADRs not yet written)
+
+- ADR-0004 (accepted): circuit breaker probes a canary hour before stopping; gaps logged as ranges.
+- ADR-0005 (accepted): empty source file → `missing` (not landed, re-checked weekly).
+- **Cloud provider stays open** (was never decided; only GCP prices used as examples). Table format chosen cloud-neutrally.
+  Before Module 7: count AWS/Azure/GCP in ~20 junior DE job ads in the target market.
+- **File format:** Parquet. **Table format:** Apache Iceberg (most engine/cloud-neutral).
+- **Catalog:** PyIceberg + SQLite catalog locally; managed serverless catalog in the cloud (Module 7); never an always-on self-hosted service.
+- **Partitioning:** `day(created_at)` hidden partitioning. Lateness window N in the settled-day rule (2 h placeholder, measure in Break it).
+- **Files:** 512 MB target. Backfill writes whole days per commit; live writes hours (one function, different planners).
+- **Compaction:** state-driven, settled days (all hours `done` or `missing`, incl. lateness window) + fallback after 7 days; no sort;
+  replace exact files with conflict validation, abort on any other conflict.
+- **Retention:** snapshots 7 days; orphans older than 3 days removed; explicit expiry after planned full rebuilds (disk: ~12 TB peak otherwise).
+- **Bronze columns:** typed envelope (`id` string, `type`, `created_at`, `public`, actor/repo/org STRUCTs), `payload` JSON string,
+  `_rescued` JSON for unknown keys (+ per-hour count to alert on), lineage `_source_hour`, `_source_sha256`, `_ingested_at`.
+- **Re-runs:** replace by `_source_hour`, never whole partitions. **Raw→bronze:** per-hour reconciliation on SHA-256;
+  `_source_sha256` column is the truth, a bronze ledger is a rebuildable cache; quarantined raw never wipes bronze.
 
 ## Concepts understood
 
@@ -143,6 +197,15 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - M1 — existence check vs integrity scrub; bit rot; quarantine instead of delete
 - M1 — `finally` only covers graceful exits (kill -9, power loss, OOM); stale-file sweep by mtime
 - M1 — at hourly cadence, "slow" is "broken" (runs overlap, costs exceed cap)
+- M2 — canary probe / health check to disambiguate an alarm; alert fatigue
+- M2 — OLTP vs OLAP (workload); data lake vs warehouse (where data lives, schema-on-read vs -write); lakehouse; medallion (raw/bronze/silver/gold); Kafka is optional transport for streams
+- M2 — row vs columnar; column pruning; dictionary/RLE encoding; row groups + min/max statistics (predicate pushdown); cardinality
+- M2 — partitioning + partition pruning vs file sizing (two knobs; partition caps max file size); small-files problem; parallelism needs enough row groups
+- M2 — compaction, write amplification, clustering/sort order, snapshot expiration, orphan files
+- M2 — file format vs table format; snapshots, atomic pointer swap (compare-and-swap), time travel, schema & partition evolution, hidden partitioning
+- M2 — catalogs (SQL, REST, managed); Hive Metastore history; "catalog wars"
+- M2 — rescued-data column; additive vs breaking drift policy; lost update on naive retry ("re-read and re-decide"); conflict validation
+- M2 — event-time vs ingestion-time partitioning per layer; lateness window; layer-to-layer reconciliation instead of watermarks
 
 ## Open questions
 
@@ -158,6 +221,10 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - How to define Q1 consistently across eras when the visible AI signals change (trailers until Oct 2025, branches until pushes vanish).
 - Are serverless hourly runs actually within free tiers? Verify current prices before Module 7.
 - Which orchestrator, given the "no 24/7 server" constraint (Module 5).
+- Which cloud (AWS/Azure/GCP)? Decide in Module 7 from job-ad counts in the target market.
+- Verify at build: PyIceberg version — overwrite-by-filter, transactions, compaction/rewrite, expire_snapshots, orphan removal; memory per day write.
+- Measure lateness: how often/how far `created_at` falls outside its file's hour (sets N).
+- Bronze HDD space: raw ~4.8 TB + bronze (~3.5 TB est.) on ~10 TB free; HDD write speed via ntfs-3g (~15 MB/s) will make a full bronze build slow.
 
 ## Mistakes and lessons
 
@@ -188,6 +255,80 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Predicted 12 downloads for overlapping runs → check-first limits waste to hours in flight at the same moment (10).
 - Reflection: "it would just be slow at 100×" → at hourly cadence slow means overlapping runs and blown budgets.
 - Interview wording: "GH Archive", not "GitHub"; the raw zone is files in a bucket, not a database or cluster.
+
+## Build results, second round: PySpark (Module 2, 2026-12-23, ADR-0009)
+
+- Learner reopened the engine choice mid-Build ("we never said no to Spark"; "standard problems must have standard tools").
+  Feasibility check, then ADR-0009: PySpark 4.1 + Iceberg 1.11, JDBC catalog on the same SQLite file, Structured Streaming
+  `availableNow` + checkpoint finds new raw files, rescue column kept. PyIceberg build committed first (history shows the journey).
+- `gh-bronze` = build / rebuild / status / maintain; 14 offline Spark tests (87 total). Ledger, planner, batching, Arrow ×10
+  workaround and hand-written compaction/orphan code are gone; maintenance = Iceberg procedures + our settled-day rule.
+- **Replacing hours:** `overwrite(filter)` refused (whole-file only; day files mix source hours) → one `MERGE` = skewed join on
+  24 keys (OOM, then 460 s) → **Write-Audit-Publish on a branch** (delete + append on branch, `fast_forward` main: atomic).
+- **Speed:** ~180–280 s per day, i.e. *not* faster than PyIceberg; both are bound by the FUSE HDD (~130 s to write 2 GB) and gzip
+  being unsplittable (24 tasks / 12 cores). The 133 s feasibility number came from a simpler job. Corrected in ADR-0009.
+- Files ~350–540 MB with `advisory-partition-size` = 3 × 512 MB. Row counts match the PyIceberg build exactly.
+- Gotchas met: Python worker version (`PYSPARK_PYTHON`), process time zone, stale catalog cache with `foreachBatch`,
+  `maxFileAge` default (7 days relative to newest file), scripts named `profile.py`/`bisect.py` shadowing the stdlib.
+
+## Break it (Module 2, 2026-12-23/24)
+
+1. **Kill a write midway.** Plain Parquet overwrite: old 5.9M rows deleted at the start, new files in `_temporary`;
+   after the kill Spark found no data, DuckDB `*/*.parquet` 0 files, recursive `**` read 3.28M rows (partial), and mid-write a
+   reader crashed on a half-written file. Iceberg rebuild killed at 178 s: `main` still 5,908,803 rows; leftover branch
+   held a committed DELETE (proof that WAP hid a half state); 4 orphan files. Re-run fixed both. Learner predicted right.
+2. **Fat-finger `DELETE WHERE created_at >= '2024-03-13'`.** Metadata-only: files stayed, `main` 0 rows; time travel showed
+   all 4 days; `rollback_to_snapshot` restored them. With snapshots expired first: 60 files deleted, rollback impossible →
+   **rebuilt from raw** (956 s, counts match). Time travel is not a backup; immutable raw is. Downstream stays wrong after a
+   rollback → lineage. Learner predicted right.
+3. **Hourly vs daily partitions, March 2024 (159.5M rows, ~54 GB).** Daily 156 files (median 506 MB), hourly 745 (median
+   68 MB; one per hour thanks to hash distribution, not the "thousands" the tutor predicted). Same answers. DuckDB on local
+   SSD: one-hour query 0.01 s both (daily opened 4 files vs 1, min/max stats skip the rest); one day ~equal; month
+   0.16 vs 0.22 s warm, 0.28 vs 0.50 s first run. The hourly copy took 41 min. Lesson: at this scale on local disk the
+   grain barely matters for reads; costs are file count, write time and per-file overhead, which grow with scale and with
+   object stores (~10–50 ms per file open). Daily (ADR-0007) holds.
+4. **Compaction commits during a WAP write.** `fast_forward` fails: `Cannot fast-forward: main is not an ancestor of
+   bronze_write`. Compaction kept, readers saw the old complete day, quarantine untouched, plain re-run succeeded.
+   Fails even when the two jobs touch different days (fast-forward has no rebase, unlike a normal Iceberg commit's
+   retry with conflict validation). Now raised as `BatchFailed` with an actionable message; regression test added (88 tests).
+
+**Bugs Break it found and fixed (not yet committed):**
+- **Rebuild of 4 days filled the OS disk** (Spark scratch in `/tmp`, all 96 hours in one batch, leftovers of killed runs).
+  → rebuild runs one batch per day; Spark scratch defaults to `./data/spark-tmp` on the SSD (`--spark-tmp`).
+- **Out of memory on day 10 of the month build.** Not a leak and not the data (day 10 alone: 183 s). Heap after a full GC
+  sat at ~8.5 GiB of 16 GiB: the previous day's cached parse, released only asynchronously by `unpersist()`. → cache on
+  local disk (`DISK_ONLY`) and `unpersist(blocking=True)`: heap after a day 0.12 GiB, same speed. Would have hit the full build.
+
+## Mistakes and lessons (Module 2)
+
+- Mental model mixed up terms: lake ≠ OLTP, lake ≠ row-oriented; Kafka isn't a mandatory stage. Lake/warehouse = where data lives; OLTP/OLAP = workload.
+- Said `type` compresses because it's "a category, not a string" → it *is* a string; the difference is **cardinality** (+ JSON parsing for `repo`).
+- Thought file size could be set independently of partitioning → a file can't span partitions, so the partition caps the file size.
+- Said month partitions make "too big" files → the writer splits them; the real costs are pruning (a day query reads a month) and rewrite size.
+- Thought Parquet vs Iceberg were alternatives → file format vs table format, different layers.
+- Didn't see that a fixed typed schema silently drops new fields → rescue column + alert (red line: silent data loss).
+- Didn't see the lost update in a naive compaction retry → replace exact files, re-read and re-decide on conflict.
+- Tutor mistake: treated GCP as decided; it never was (only price examples in ADR-0001). Learner caught it.
+- Tutor mistake: Spark was never laid out as an option in Explore, and the tooling landscape for compaction etc. wasn't shown. Learner caught it.
+- Tutor mistake: claimed "Spark is 2× faster" from a feasibility job that was simpler than the real one. Re-measured; corrected in ADR-0009.
+- Tutor mistake: let Spark spill to `/tmp` on the nearly full OS disk, and reported "exit code 0" that was grep's, not the job's.
+  Learner caught the disk choice. Heavy temp data now goes on the SSD; real exit codes are captured.
+- Tutor mistake: predicted "a few thousand" hourly files; hash distribution gave one per hour (745). The measurement corrected it.
+
+## Reflection (Module 2)
+
+- **Surprised by:** how many things can go wrong (most handled by tools); how much partitioning matters; that partitioning
+  can *evolve* (Iceberg partition evolution: metadata-only, old files keep the old spec, hidden partitioning plans across both).
+  Tutor addition: the problems we actually hit were tool *defaults* wrong for us (maxFileAge, async unpersist, /tmp, overwrite).
+- **At 100× scale:** learner: Spark scales; catalog → the recommended one; hourly partitions; cheaper periodic checks.
+  Tutor corrections/additions: cluster not local mode, gzip unsplittable → split/splittable raw; Iceberg is built for this;
+  REST catalog (Polaris/Glue/Unity/Nessie/Lakekeeper); big days don't make big files (pruning + rewrite size are the
+  reasons), minutes = small files again → hourly + sort order; writer becomes continuous micro-batches, WAP fast-forward
+  conflicts become routine → retries or normal commits with conflict validation; reconciliation is already metadata-only,
+  cost is in compaction/expiry (separate service, partial progress); row sampling belongs to DQ (Module 5).
+- **Interview (30 s):** learner asked for an example: immutable raw → Iceberg bronze via PySpark, daily partitions + 512 MB
+  files (hourly measured: 5× files, no gain); atomic branch publish proven by a kill midway; time travel isn't a backup,
+  raw is. To practise in own words.
 
 ## Reflection (Module 1)
 
@@ -220,3 +361,5 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 |---|---|---|---|
 | 2026-12-20 | 0 | Explore → Decide | All 7 topics. Profiled samples across 2015–2026, sized history (~4.8 TB), priced cloud, discovered the multi-stage 2026 source degradation, chose tentative questions (AI adoption, issue responsiveness, their association), hourly live + health panel, 2015→Feb 2026 analysis, local+cloud option B, $10/month. Proposed, challenged (windows: ingestion vs trusted; environment parity; catch-up), then wrote and accepted requirements.md and ADR-0001. Built `scripts/profile_gharchive.py`; Break it (no dup ids, files grouped by event time, era-dependent bot detection); Reflect. **Module 0 complete.** |
 | 2026-12-21 | 1 | Explore → Reflect | Six topics (partial writes/atomicity, state tracking, error classes/retries, key layout, concurrency with measured throughput, live vs backfill). Proposed, challenged (crash between land and record, overlapping runs, lost files), wrote ADR-0002 and ADR-0003. Learner chose to have the agent write all code: `gh-ingest` CLI (backfill/live/status/scrub/quarantine), 67 offline tests. Break it: kill -9 ×3 byte-identical; fixed temp-file leakage; added quarantine; overlap gave 10 downloads for 9 hours. Found the 10-hour 2020-06-10 gap. **Module 1 complete.** |
+| 2026-12-23 | 2 | Explore → Build | Fixed the backfill stop (55-h real gap → ADR-0004 canary probe; empty hour → ADR-0005), restarted full backfill. Five topics with measurements (JSON vs Parquet, flattening, small files). Kept cloud open. Proposed Parquet + Iceberg + SQLite catalog, `day(created_at)`, 512 MB, day writes, state-driven compaction, 7-day retention, typed envelope + JSON payload. Challenge added rescue column, exact-file compaction, lateness window, SHA-keyed raw→bronze reconciliation. Decided ADR-0006/7/8; built bronze with PyIceberg + DuckDB (committed), then reopened the engine: ADR-0009 PySpark + streaming checkpoints; rewrote bronze, WAP branch publish, re-measured (disk-bound, not faster). |
+| 2026-12-24 | 2 | Break it → Reflect | Four experiments (kill midway, fat-finger delete + time travel + recovery from raw, hourly vs daily on March 2024, WAP vs concurrent compaction). Found and fixed the OS-disk spill and the cached-parse OOM; conflict → `BatchFailed` + test. Cleaned up 124 GB of throwaway data. Reflect done. **Module 2 complete.** |

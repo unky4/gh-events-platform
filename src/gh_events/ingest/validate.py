@@ -18,6 +18,11 @@ class ValidationError(Exception):
     """The file is not a complete, non-empty gzip file."""
 
 
+class EmptySourceError(ValidationError):
+    """A complete, valid gzip with zero lines: the source served an empty hour (e.g. 2016-01-28T01).
+    Not a transfer problem, so retrying cannot help (ADR-0005)."""
+
+
 @dataclass(frozen=True)
 class FileFacts:
     bytes: int
@@ -67,5 +72,5 @@ def validate_stream(f: BinaryIO, expected_bytes: int | None = None) -> FileFacts
 
     lines = newlines + (1 if last_byte not in (b"", b"\n") else 0)  # last line may lack "\n"
     if lines == 0:
-        raise ValidationError("valid gzip but no lines")
+        raise EmptySourceError("valid gzip but no lines")
     return FileFacts(bytes=total, line_count=lines, sha256=sha.hexdigest())

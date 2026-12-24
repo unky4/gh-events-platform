@@ -143,3 +143,26 @@ def test_rerun_is_a_no_op_on_bytes(storage):
     fetch = FakeFetch()
     second = run(storage, fetch)
     assert fetch.calls == [] and second.sha256 == first.sha256 and second.ingested_at == first.ingested_at
+
+
+def test_empty_source_file_is_missing_not_landed_and_not_retried(storage):
+    """2016-01-28T01: GH Archive serves a 20-byte valid gzip with 0 lines (ADR-0005)."""
+    import gzip
+
+    slept = []
+    fetch = FakeFetch({URL: [Reply(body=gzip.compress(b""))]})
+    record = run(storage, fetch, slept=slept)
+    assert record.status is Status.MISSING
+    assert "empty" in record.last_error
+    assert record.last_checked_at == LATER  # re-checked weekly like a 404
+    assert len(fetch.calls) == 1 and slept == []  # complete + valid: retrying cannot help
+    assert not storage.exists(keys.raw_key(HOUR))  # nothing landed in raw
+    assert policy.is_due(record, LATER) is False
+    assert policy.is_due(record, LATER + policy.MISSING_RECHECK) is True
+
+
+def test_truncated_gzip_is_still_retried(storage):
+    body = make_gz(50)
+    fetch = FakeFetch({URL: [Reply(body=body[:-10], length=len(body) - 10), Reply(body=body)]})
+    record = run(storage, fetch)
+    assert record.status is Status.DONE and len(fetch.calls) == 2

@@ -11,5 +11,11 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | # | Title | Status | Module |
 |---|---|---|---|
 | [0001](0001-scope.md) | Scope: history window, event types, freshness and where the platform runs | Accepted | 0 |
-| [0002](0002-raw-zone-layout-and-write-protocol.md) | Raw zone: key layout and write protocol | Accepted | 1 |
-| [0003](0003-ingestion-state-retries-and-planning.md) | Ingestion state, retries and run planning | Accepted | 1 |
+| [0002](0002-raw-zone-layout-and-write-protocol.md) | Raw zone: key layout and write protocol | Accepted (empty-file rule refined by 0005) | 1 |
+| [0003](0003-ingestion-state-retries-and-planning.md) | Ingestion state, retries and run planning | Accepted (breaker rule superseded by 0004) | 1 |
+| [0004](0004-circuit-breaker-canary-probe.md) | Circuit breaker: confirm source gaps with a canary probe | Accepted | 1→2 |
+| [0005](0005-empty-source-hours-are-missing.md) | Empty source files are treated as missing hours | Accepted | 1→2 |
+| [0006](0006-bronze-file-format-table-format-and-catalog.md) | Bronze storage: Parquet, Apache Iceberg, SQLite catalog locally | Accepted (writer superseded by 0009) | 2 |
+| [0007](0007-bronze-partitioning-file-sizing-and-compaction.md) | Bronze partitioning, file sizing and table maintenance | Accepted (impl. notes superseded by 0009) | 2 |
+| [0008](0008-bronze-schema-and-raw-to-bronze-reconciliation.md) | Bronze schema, schema drift and raw→bronze reconciliation | Accepted (ledger superseded by 0009) | 2 |
+| [0009](0009-bronze-on-pyspark.md) | Bronze is written with PySpark; new raw files found with streaming checkpoints | Accepted | 2 |

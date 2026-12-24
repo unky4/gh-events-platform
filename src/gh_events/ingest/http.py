@@ -61,3 +61,15 @@ def fetch_to_file(url: str, dest: Path, timeout: float = 60.0) -> FetchResult:
                 error=f"body interrupted after {written} bytes: {type(e).__name__}: {e}",
             )
     return FetchResult(status=response.status, content_length=content_length, bytes_written=written)
+
+
+def head_status(url: str, timeout: float = 30.0) -> int | None:
+    """HTTP status of a HEAD request to ``url``, or None if no HTTP answer arrived. Never raises."""
+    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (urllib.error.URLError, socket.timeout, ConnectionError, http.client.HTTPException):
+        return None
