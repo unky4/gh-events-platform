@@ -83,3 +83,15 @@ by raw file and line, so re-runs are byte-identical. Because the files are group
 by event day, every copy of an event sits in one day, so the unit of work is a day that we rebuild and replace.
 Each row carries a hash of the bronze inputs it was built from, so stale or half-published days are found and
 rebuilt automatically instead of trusted from a watermark.
+
+## Implementation notes (Build, 2026-12-24)
+
+- **Publish without a branch.** A silver day is a whole `day(created_at)` partition in every table, so
+  `writeTo(table).overwrite(<day filter>)` replaces it in one atomic Iceberg commit, even when the new result is
+  empty (old rows can't linger). Bronze needed WAP branches only because it replaces *hours* inside day files.
+  Same guarantees as the branch design above: atomic per table, `events` last, no cross-table atomicity.
+- **Audit before the write.** The tiered audit (ADR-0012) runs on the DataFrames about to be written; if an
+  invariant fails, nothing is written. The audit tests our logic; Iceberg's commit guarantees that what is
+  written is what was checked.
+- Bronze rows without `_source_line` (built before ADR-0010) make the day fail with a clear message: the
+  duplicate survivor wouldn't be deterministic.

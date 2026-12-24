@@ -4,13 +4,13 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 3 — Bronze → silver. Branch `m3-silver`. **Explore, Propose, Challenge, Decide done (2026-12-24)**;
-  ADR-0010…0014 accepted. Next phase: **Build**.
+- **Module:** 3 — Bronze → silver. **Complete (2026-12-24)** (Break it run by the agent, no predictions, at the learner's
+  request). Next: Module 4 (data modelling and dbt).
 - **Last session:** 2026-12-24
-- **Next step:** Build. First ADR-0010 (`_source_line` in bronze + quarantine, rebuild the 4 test days), then silver:
-  contract file + versioned mappings, dedup, day replace with WAP + `_bronze_input_hash`, audit table, run log.
-  Build/test on fixtures + one bronze day per era (2015, 2018, 2020, 2024, 2025-10, 2026-01; raw for these is landed).
-  Full bronze build (`gh-bronze build`) not started yet (est. ~6–7 days on the HDD) — run after the raw backfill ends.
+- **Next step:** start Module 4 (branch from `main`). When the raw backfill finishes: add silver maintenance (expiry/orphans),
+  then run the full bronze build (~6–7 days) and the full silver build (~6 days) in the background during Module 4.
+  Bronze + silver currently hold 9 days: 2015-03-11, 2018-03-14, 2020-03-11, 2024-03-13…16, 2025-04-16, 2025-10-15,
+  2026-01-14 (one hour).
   4 orphan files from M2 Break it exp. 1 remain in day 2024-03-13; `gh-bronze maintain` removes them from 2026-12-26.
   Old PyIceberg lakehouse moved aside to `lakehouse.pyiceberg-20261223` on the HDD.
   Full backfill running in the background (log `logs/full-backfill-20261223-0440.log` on the HDD); at 2025-04-30 on
@@ -258,7 +258,10 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - **Bot detection before the `[bot]` convention:** Q2's "human only" variant will count early-era bots as humans, so the trend partly measures detection, not behaviour. Needs a heuristic or a documented caveat (data modelling module).
 - ~~Late-arriving events~~ **Partly answered (M3):** 0 of 21M events fall outside their file's hour, so a late event never
   appears in a later file. Either it doesn't happen or it's lost at the source (coverage, invisible to us).
-- Confirm the late-2025 PR merge gap on full days; find the exact Apr–Oct 2025 shape-change date (for the coverage table).
+- Late-2025 PR merge gap **confirmed on 2025-10-15 (full day)**; still find the exact Apr–Oct 2025 shape-change date and when
+  `merged` actions start (for the gold coverage table).
+- Silver has no table maintenance yet (snapshot expiry, orphan files from killed runs, compaction of small per-day files):
+  reuse bronze's `maintenance` before the full build.
 - Before Module 7: add Snowflake/Databricks mentions to the planned job-ad count.
 
 - Exact end of trusted data per event type, and is the mid-2025 ~40% drop real or a weekend/sampling artefact? (Measure full days, Module 1 or Module 6.)
@@ -364,6 +367,37 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   Learner caught the disk choice. Heavy temp data now goes on the SSD; real exit codes are captured.
 - Tutor mistake: predicted "a few thousand" hourly files; hash distribution gave one per hour (745). The measurement corrected it.
 
+## Build results (Module 3, 2026-12-24)
+
+- **ADR-0010:** `_source_line` from `monotonically_increasing_id` minus each file's first position (no shuffle of raw text);
+  contiguity checked per batch (`BatchFailed` otherwise). 4 test days rebuilt: 21,006,896 rows, all `(hour, line)` unique;
+  event `36497197579` on lines 31066/31083/31112, as `zcat | grep -n`.
+- **Silver** `src/gh_events/silver/`: `contract.toml` (16 known types; `DiscussionEvent` new in Oct 2025), `transform`, `audit`,
+  `build`, `gh-silver build|status`. 103 tests (11 silver). Shared Spark fixture moved to `tests/conftest.py`.
+- **Speed:** first version ~340 s/day (03-16, 3.9M rows). Profiled: window dedup over all rows 89 s, second full read for dup
+  stats 44 s, payload-path profile 50 s. Fix: find losing copies from 3 narrow columns (pruned read) + broadcast anti-join;
+  1-in-10 deterministic sample for the path baseline → **~217 s/day, output byte-identical** (row-hash fingerprints, 7 tables).
+  Full history ≈ bronze's ~6 days.
+- **Era check (9 days, 6 eras):** versions match the profile (Issues/Comments v2 in 2015, v1 2018–Apr 2025, v2 from Oct 2025;
+  PR/Push v2 from Oct 2025); 0 drift alerts except **5 IssueCommentEvents with an empty payload `{}`** (2024-03-14) → `unknown`, kept.
+  **Merge gap confirmed on a full day:** 2025-10-15 has 11,253 PR `closed`, 0 merges, 0 `merged` actions.
+- **Duplicates by era:** 0 (2015, 2018), 183 (2020-03-11, ~1 in 12.6k), 1–8/day (2024), 14 (2025-04), 132 (2025-10). All exact copies
+  in the same file, median 40–300 lines apart; 0 cross-file, 0 conflicting.
+- Implementation note in ADR-0013: publish = `overwrite(day filter)` per table (a day is a whole partition), audit on the
+  DataFrames before writing; no WAP branch needed for silver.
+
+## Break it (Module 3, 2026-12-24; run by the agent at the learner's request, no predictions)
+
+- Teacher-notes exercises (duplicate, 3× re-run identical, unknown field/type, malformed line) are automated tests;
+  real-data re-runs of 03-16 and 03-15 were byte-identical.
+1. **Contract missing PR v2, real 2025-10-15:** published, 1 alert (error, 100% of PR rows `unknown`), all 231,091 PR rows kept
+   in `events` and `pull_request_events` with NULL payload columns. No crash, no loss: fix the contract, re-run the day.
+2. **kill -9 mid-run, real 2024-03-15:** killed during transform → nothing published. Killed right after `push_events`
+   committed → a "half-published" day that is still **identical** (same input ⇒ same rows), 0 stale days. The stale-and-heal
+   path for a *changed* input is covered by a test. A killed run writes no run-log row (`finally` doesn't run on kill -9, as M1).
+   Tutor slip: first two kill attempts used `setsid`, which forked; two untracked runs kept going until found and killed.
+- Not tested: two concurrent silver runs on the same day (both stray runs died before publishing).
+
 ## Mistakes and lessons (Module 3)
 
 - Answered "NULL" for 2026 `merged_at` → it's derivable from the `merged` event's `created_at`; NULL only when truly unknown.
@@ -371,6 +405,17 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Proposed dedup order "by raw line number" → right idea, but bronze had no such column (→ ADR-0010). Check the data exists.
 - Tutor: overstated "dbt does MERGE" → dbt's default is view/table; merge is only the default *incremental* strategy on most warehouses.
 - Tutor: M0 "no duplicate ids" held for 5 quiet hours only; 4 full days showed real source duplicates.
+
+## Reflection (Module 3)
+
+- **Surprised by:** how hard silver is; expected it to be easy after bronze, but far more can go wrong (drift, duplicates,
+  coverage gaps all land here).
+- **At 100× scale:** learner: Spark already; move to the cloud. Tutor additions: cluster; ~600M rows/day still fine for the
+  narrow-column dedup; JSON parsing becomes the main cost (parse once per type, Iceberg VARIANT); fold the audit's passes;
+  the cross-table consistency gap matters more → catalog with multi-table commits.
+- **Interview (30 s):** learner: silver cleans and dedups for general purposes, fixes data issues, not business questions.
+  Polished: one clean typed row per real event; dedup on event id (source repeats 1 in 12k–1.5M by era); versioned
+  shape-detected mappings conform 11 years of drift; unknowns kept and alerted; re-runs byte-identical; no business logic (gold).
 
 ## Reflection (Module 2)
 
@@ -420,4 +465,4 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 | 2026-12-21 | 1 | Explore → Reflect | Six topics (partial writes/atomicity, state tracking, error classes/retries, key layout, concurrency with measured throughput, live vs backfill). Proposed, challenged (crash between land and record, overlapping runs, lost files), wrote ADR-0002 and ADR-0003. Learner chose to have the agent write all code: `gh-ingest` CLI (backfill/live/status/scrub/quarantine), 67 offline tests. Break it: kill -9 ×3 byte-identical; fixed temp-file leakage; added quarantine; overlap gave 10 downloads for 9 hours. Found the 10-hour 2020-06-10 gap. **Module 1 complete.** |
 | 2026-12-23 | 2 | Explore → Build | Fixed the backfill stop (55-h real gap → ADR-0004 canary probe; empty hour → ADR-0005), restarted full backfill. Five topics with measurements (JSON vs Parquet, flattening, small files). Kept cloud open. Proposed Parquet + Iceberg + SQLite catalog, `day(created_at)`, 512 MB, day writes, state-driven compaction, 7-day retention, typed envelope + JSON payload. Challenge added rescue column, exact-file compaction, lateness window, SHA-keyed raw→bronze reconciliation. Decided ADR-0006/7/8; built bronze with PyIceberg + DuckDB (committed), then reopened the engine: ADR-0009 PySpark + streaming checkpoints; rewrote bronze, WAP branch publish, re-measured (disk-bound, not faster). |
 | 2026-12-24 | 2 | Break it → Reflect | Four experiments (kill midway, fat-finger delete + time travel + recovery from raw, hourly vs daily on March 2024, WAP vs concurrent compaction). Found and fixed the OS-disk spill and the cached-parse OOM; conflict → `BatchFailed` + test. Cleaned up 124 GB of throwaway data. Reflect done. **Module 2 complete.** |
-| 2026-12-24 | 3 | Explore → Decide | Branch `m3-silver`. Seven topics with measurements: silver's purpose, table shape (1,033 payload paths), era drift over 8 sample hours (breaking changes Apr–Oct 2025; late-2025 merges missing = coverage), dedup (14 real source duplicates in 21M), no lateness (0 of 21M), engine, drift detection. Learner asked for a faster pace: agent drafted ADR-0010…0014 with Challenge folded in (incl. no cross-table atomicity → `_bronze_input_hash`); learner accepted all. |
+| 2026-12-24 | 3 | Explore → Decide | Branch `m3-silver`. Seven topics with measurements: silver's purpose, table shape (1,033 payload paths), era drift over 8 sample hours (breaking changes Apr–Oct 2025; late-2025 merges missing = coverage), dedup (14 real source duplicates in 21M), no lateness (0 of 21M), engine, drift detection. Learner asked for a faster pace: agent drafted ADR-0010…0014 with Challenge folded in (incl. no cross-table atomicity → `_bronze_input_hash`); learner accepted all. Build: `_source_line` in bronze; silver package + `gh-silver`; 103 tests; 340 → 217 s/day after profiling, byte-identical; era check on 9 days (0 drift except 5 empty payloads; merge gap confirmed on a full day). Break it run by the agent (contract missing PR v2; kill -9 mid-publish). Reflect. **Module 3 complete.** |
