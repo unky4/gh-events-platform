@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from pyspark import StorageLevel
 from pyspark.errors import StreamingQueryException
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -88,13 +89,23 @@ def _replace_hours(new_rows: DataFrame, table: str, hours: list[datetime]) -> No
     session.sql(f"ALTER TABLE {table} CREATE BRANCH {WRITE_BRANCH}")
     session.sql(f"DELETE FROM {branch} WHERE _source_hour IN ({', '.join(_ts(h) for h in hours)})")
     new_rows.writeTo(branch).append()
-    session.sql(f"CALL {CATALOG}.system.fast_forward(table => '{ident}', branch => 'main', to => '{WRITE_BRANCH}')")
+    try:
+        session.sql(f"CALL {CATALOG}.system.fast_forward(table => '{ident}', branch => 'main', to => '{WRITE_BRANCH}')")
+    except Exception as e:
+        if "is not an ancestor" not in str(e):
+            raise
+        # Another commit (e.g. compaction) landed on main after the branch was made. Nothing was published;
+        # the branch is dropped by the next run, which branches from the new main (Break it, exp. 4).
+        raise BatchFailed(f"{table}: main changed while this batch was writing (a concurrent commit such as "
+                          f"compaction); nothing was published, re-run the same command") from None
     session.sql(f"ALTER TABLE {table} DROP BRANCH {WRITE_BRANCH}")
 
 
-def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_id: int | None = None) -> dict:
+def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_id: int | str | None = None) -> dict:
     """Write one batch of raw lines (columns ``value``, ``_source_file``). Returns per-batch counts."""
-    parsed = parse_lines(lines).persist()
+    # Cached on local disk (spark.local.dir), not in the JVM heap: a day's parse is several GB, and
+    # in memory it competed with the write tasks and ran the driver out of heap (Break it, exp. 3).
+    parsed = parse_lines(lines).persist(StorageLevel.DISK_ONLY)
     try:
         counts = {r["_source_hour"]: r for r in parsed.groupBy("_source_hour").agg(
             F.count("*").alias("lines"),
@@ -131,7 +142,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
                  f"{hours[0]:%Y-%m-%dT%H}", f"{hours[-1]:%Y-%m-%dT%H}", result["rows"], total_q)
         return result
     finally:
-        parsed.unpersist()
+        parsed.unpersist(blocking=True)
 
 
 def _with_source(df: DataFrame) -> DataFrame:
@@ -159,10 +170,20 @@ def build(spark: SparkSession, bronze: Bronze, max_files_per_batch: int = MAX_FI
 
 
 def rebuild(spark: SparkSession, bronze: Bronze, hours: list[datetime]) -> dict:
-    """Re-process chosen hours from raw (e.g. a republished file the checkpoint won't pick up again)."""
+    """Re-process chosen hours from raw (e.g. a republished file the checkpoint won't pick up again).
+
+    One batch per day of raw files, like ``build``: spill and memory stay bounded by a day, and each day is
+    published on its own. A failure stops the rebuild; days already published stay (re-running is safe).
+    """
     create_tables(spark, bronze)
     storage = LocalStorage(bronze.raw_root)
-    paths = [str(storage.path(keys.raw_key(h))) for h in hours if storage.exists(keys.raw_key(h))]
-    if not paths:
-        return {"hours": 0, "rows": 0, "quarantined": 0}
-    return process_batch(spark, bronze, _with_source(spark.read.format("text").load(paths)), batch_id=None)
+    by_day: dict = {}
+    for h in hours:
+        if storage.exists(keys.raw_key(h)):
+            by_day.setdefault(h.date(), []).append(str(storage.path(keys.raw_key(h))))
+    total = {"hours": 0, "rows": 0, "quarantined": 0}
+    for i, (day, paths) in enumerate(sorted(by_day.items()), 1):
+        r = process_batch(spark, bronze, _with_source(spark.read.format("text").load(paths)), batch_id=f"rebuild {day} [{i}/{len(by_day)}]")
+        for k in total:
+            total[k] += r[k]
+    return total

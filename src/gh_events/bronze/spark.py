@@ -20,7 +20,9 @@ SQLITE_JDBC = "org.xerial:sqlite-jdbc:3.49.1.0"
 
 
 def build_session(lakehouse: Path, master: str = "local[*]", driver_memory: str = "16g",
-                  shuffle_partitions: int | None = None, app: str = "gh-bronze") -> SparkSession:
+                  shuffle_partitions: int | None = None, app: str = "gh-bronze",
+                  local_dir: Path | None = None) -> SparkSession:
+    """``local_dir``: Spark's scratch space for shuffle and spill (default /tmp). A day needs several GB."""
     # PySpark converts timestamps to Python datetimes in the *process* time zone, not the session's.
     # Pin Python and the JVM to UTC so hours collected from Spark are UTC hours (else CET is off by one).
     os.environ["TZ"] = "UTC"
@@ -45,6 +47,9 @@ def build_session(lakehouse: Path, master: str = "local[*]", driver_memory: str 
         .config("spark.ui.enabled", "false")
         .config("spark.ui.showConsoleProgress", "false")
     )
+    if local_dir:
+        local_dir.mkdir(parents=True, exist_ok=True)
+        builder = builder.config("spark.local.dir", str(local_dir))
     if shuffle_partitions:
         builder = builder.config("spark.sql.shuffle.partitions", str(shuffle_partitions))
     spark = builder.getOrCreate()

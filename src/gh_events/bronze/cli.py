@@ -16,6 +16,7 @@ import logging
 import os
 import sys
 from datetime import timezone
+from pathlib import Path
 
 from gh_events.bronze import maintenance, write
 from gh_events.bronze.schema import Bronze, create_tables
@@ -26,11 +27,18 @@ from gh_events.ingest.models import Status
 from gh_events.ingest.run import utc_now
 from gh_events.ingest.storage import LocalStorage
 
+# Spark's own default is /tmp, i.e. the OS disk. A day spills several GB, so default to the project's data/ folder
+# (git-ignored, on the same fast disk as the code) instead.
+DEFAULT_SPARK_TMP = "./data/spark-tmp"
+
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gh-bronze", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=os.environ.get("GH_EVENTS_ROOT", DEFAULT_ROOT), help="storage root directory")
     p.add_argument("--driver-memory", default="16g")
+    p.add_argument("--spark-tmp", default=os.environ.get("GH_BRONZE_SPARK_TMP", DEFAULT_SPARK_TMP),
+                   help="Spark scratch space for shuffle/spill, several GB per day; keep it off the OS disk, "
+                        f"on a fast local disk (env GH_BRONZE_SPARK_TMP; default {DEFAULT_SPARK_TMP})")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="command", required=True)
     b = sub.add_parser("build", help="process every raw file the checkpoint hasn't seen, then stop")
@@ -89,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("py4j").setLevel(logging.WARNING)
     bronze = Bronze.from_root(args.root)
-    spark = build_session(bronze.lakehouse, driver_memory=args.driver_memory)
+    spark = build_session(bronze.lakehouse, driver_memory=args.driver_memory,
+                          local_dir=Path(args.spark_tmp).resolve())
     try:
         if args.command == "build":
             write.build(spark, bronze, args.max_files_per_batch)

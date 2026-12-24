@@ -158,3 +158,14 @@ committed), the fast-forward fails and the batch is retried by the next run: abo
   by default; set to 100 years, or a restored old raw file would be skipped silently.
 - Hadoop's local file system writes a `.crc` file beside every data file (~1%). Switching to the raw local file
   system breaks Iceberg's metadata reads, so they stay; object stores don't create them.
+
+**Added after Break it (2026-12-24):**
+- **One batch per day in `rebuild`**, and Spark's scratch directory (`spark.local.dir`) defaults to `./data/spark-tmp` on
+  the SSD, never `/tmp` on the OS disk: a 4-day rebuild in one batch filled the OS disk.
+- **The batch's parsed data is cached on local disk** (`DISK_ONLY`) and released synchronously. Cached in the heap and
+  released asynchronously, a day's parse (~8.5 GiB) overlapped with the next day and ran a 31-day rebuild out of memory
+  on day 10. After the change the heap is ~0.1 GiB between days, at the same speed.
+- **A concurrent commit on `main`** (e.g. compaction) makes the fast-forward fail with "main is not an ancestor"; nothing
+  is published and a re-run succeeds (tested). It surfaces as `BatchFailed` with that advice. It fails even when the two
+  commits touch different days; acceptable while maintenance and ingestion rarely overlap. Revisit if they do: retry the
+  batch automatically, or schedule maintenance between runs.

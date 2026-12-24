@@ -2,6 +2,7 @@ import json
 from datetime import timezone
 
 import pytest
+from pyspark.sql import SparkSession
 
 from gh_events.bronze import write
 from gh_events.ingest.models import Status
@@ -138,3 +139,29 @@ def test_rebuild_picks_up_a_republished_hour(spark, lake):
     got = rows(spark, lake.bronze.events, where)
     assert [r.id for r in got] == ["1007"] and got[0]._source_sha256 == lake.raw[DAY[1]].sha256
     assert len(rows(spark, lake.bronze.events)) == 7  # other hours untouched
+
+
+def test_concurrent_commit_on_main_fails_the_publish_and_a_rerun_recovers(spark, lake, monkeypatch):
+    for h in DAY:
+        lake.land_events(h, 2, offset=h.hour * 100)
+    build(spark, lake)
+    table = lake.bronze.events
+    real_sql, fired = SparkSession.sql, []
+
+    def compaction_sneaks_in(self, query, *a, **k):  # commits to main between branch write and fast-forward
+        if "system.fast_forward" in query and table.split(".", 1)[1] in query and not fired:
+            fired.append(1)
+            real_sql(self, f"CALL local.system.rewrite_data_files(table => '{table.split('.', 1)[1]}', "
+                           "options => map('rewrite-all', 'true'))").collect()
+        return real_sql(self, query, *a, **k)
+
+    monkeypatch.setattr(SparkSession, "sql", compaction_sneaks_in)
+    with pytest.raises(write.BatchFailed, match="main changed while this batch was writing"):
+        write.rebuild(spark, lake.bronze, [DAY[0]])
+    monkeypatch.undo()
+    assert spark.sql(f"SELECT operation FROM {table}.snapshots ORDER BY committed_at DESC LIMIT 1").first()[0] == "replace"
+    assert len(rows(spark, table)) == 6  # readers still see the old, complete data
+
+    write.rebuild(spark, lake.bronze, [DAY[0]])
+    assert len(rows(spark, table)) == 6
+    assert [r.name for r in spark.sql(f"SELECT name FROM {table}.refs").collect()] == ["main"]
