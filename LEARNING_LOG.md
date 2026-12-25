@@ -7,8 +7,8 @@ The AI reads this at the start of every session and updates it at the end.
 - **Module:** 3 — Bronze → silver. **Complete (2026-12-24)** (Break it run by the agent, no predictions, at the learner's
   request). Next: Module 4 (data modelling and dbt).
 - **Last session:** 2026-12-24
-- **Next step:** start Module 4 (branch from `main`). When the raw backfill finishes: add silver maintenance (expiry/orphans),
-  then run the full bronze build (~6–7 days) and the full silver build (~6 days) in the background during Module 4.
+- **Next step:** start Module 4 (branch from `main`). Full build running since 2026-12-25 05:45 UTC: `gh-pipeline run`
+  (bronze, with silver following day by day, then maintenance), ~10–13 days; log `logs/pipeline-20261225-0545.log` on the HDD.
   Bronze + silver currently hold 9 days: 2015-03-11, 2018-03-14, 2020-03-11, 2024-03-13…16, 2025-04-16, 2025-10-15,
   2026-01-14 (one hour).
   4 orphan files from M2 Break it exp. 1 remain in day 2024-03-13; `gh-bronze maintain` removes them from 2026-12-26.
@@ -260,8 +260,8 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   appears in a later file. Either it doesn't happen or it's lost at the source (coverage, invisible to us).
 - Late-2025 PR merge gap **confirmed on 2025-10-15 (full day)**; still find the exact Apr–Oct 2025 shape-change date and when
   `merged` actions start (for the gold coverage table).
-- Silver has no table maintenance yet (snapshot expiry, orphan files from killed runs, compaction of small per-day files):
-  reuse bronze's `maintenance` before the full build.
+- ~~Silver has no table maintenance yet~~ **Done (2026-12-25):** `gh-silver maintain` (expiry, orphans, log-table
+  compaction). The dry run on the real lake found 12 files per run-log append (one per core): fixed with `coalesce(1)`.
 - Before Module 7: add Snowflake/Databricks mentions to the planned job-ad count.
 
 - Exact end of trusted data per event type, and is the mid-2025 ~40% drop real or a weekend/sampling artefact? (Measure full days, Module 1 or Module 6.)
@@ -466,3 +466,4 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 | 2026-12-23 | 2 | Explore → Build | Fixed the backfill stop (55-h real gap → ADR-0004 canary probe; empty hour → ADR-0005), restarted full backfill. Five topics with measurements (JSON vs Parquet, flattening, small files). Kept cloud open. Proposed Parquet + Iceberg + SQLite catalog, `day(created_at)`, 512 MB, day writes, state-driven compaction, 7-day retention, typed envelope + JSON payload. Challenge added rescue column, exact-file compaction, lateness window, SHA-keyed raw→bronze reconciliation. Decided ADR-0006/7/8; built bronze with PyIceberg + DuckDB (committed), then reopened the engine: ADR-0009 PySpark + streaming checkpoints; rewrote bronze, WAP branch publish, re-measured (disk-bound, not faster). |
 | 2026-12-24 | 2 | Break it → Reflect | Four experiments (kill midway, fat-finger delete + time travel + recovery from raw, hourly vs daily on March 2024, WAP vs concurrent compaction). Found and fixed the OS-disk spill and the cached-parse OOM; conflict → `BatchFailed` + test. Cleaned up 124 GB of throwaway data. Reflect done. **Module 2 complete.** |
 | 2026-12-24 | 3 | Explore → Decide | Branch `m3-silver`. Seven topics with measurements: silver's purpose, table shape (1,033 payload paths), era drift over 8 sample hours (breaking changes Apr–Oct 2025; late-2025 merges missing = coverage), dedup (14 real source duplicates in 21M), no lateness (0 of 21M), engine, drift detection. Learner asked for a faster pace: agent drafted ADR-0010…0014 with Challenge folded in (incl. no cross-table atomicity → `_bronze_input_hash`); learner accepted all. Build: `_source_line` in bronze; silver package + `gh-silver`; 103 tests; 340 → 217 s/day after profiling, byte-identical; era check on 9 days (0 drift except 5 empty payloads; merge gap confirmed on a full day). Break it run by the agent (contract missing PR v2; kill -9 mid-publish). Reflect. **Module 3 complete.** |
+| 2026-12-25 | 3 | (post-module) | Backfill finished (54,529 done, 257 missing at source, 1 failed: empty gzip 2016-01-28T01). Added silver maintenance, metadata-file cleanup, and `gh-pipeline run`: silver follows bronze day by day in one process. Full build started 05:45 UTC (log `logs/pipeline-20261225-0545.log` on the HDD); first silver day after 16 min. |

@@ -1,10 +1,11 @@
-"""Command line: ``gh-silver build | status`` (ADR-0013).
+"""Command line: ``gh-silver build | status | maintain`` (ADR-0013).
 
 Examples:
     gh-silver build                                         # every day whose bronze input changed, then stop
     gh-silver build --start 2024-03-13 --end 2024-03-16     # only stale days in that range
     gh-silver build --start 2024-03-14 --end 2024-03-14 --force   # rebuild a day even if it is up to date
     gh-silver status                                        # stale days, last runs, recent alerts
+    gh-silver maintain --dry-run                            # snapshot expiry, orphan files, log-table compaction
 
 Same storage root as gh-ingest and gh-bronze: ``--root``, else ``$GH_EVENTS_ROOT``, else ``./data/lake``.
 """
@@ -21,7 +22,9 @@ from pathlib import Path
 from gh_events.bronze.cli import DEFAULT_SPARK_TMP
 from gh_events.bronze.spark import build_session
 from gh_events.ingest.cli import DEFAULT_ROOT
+from gh_events.ingest.run import utc_now
 from gh_events.silver import build as silver_build
+from gh_events.silver import maintenance
 from gh_events.silver.contract import load
 from gh_events.silver.schema import Silver, create_tables
 
@@ -39,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--end", type=date.fromisoformat)
     b.add_argument("--force", action="store_true", help="rebuild every day in range, stale or not")
     sub.add_parser("status", help="stale days, last runs, recent alerts")
+    m = sub.add_parser("maintain", help="expire old snapshots, remove orphan files, compact the audit/run log tables")
+    m.add_argument("--dry-run", action="store_true")
     return p
 
 
@@ -76,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "status":
             return cmd_status(spark, silver)
+        if args.command == "maintain":
+            maintenance.maintain(spark, silver, contract, utc_now(), dry_run=args.dry_run)
+            return 0
     except silver_build.DayFailed as e:
         logging.error("silver day failed, nothing published for it: %s", e)
         return 1

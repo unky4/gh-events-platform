@@ -54,9 +54,9 @@ def test_expire_and_orphans(spark, lake):
         p.write_bytes(b"x")
     four_days_ago = (NOW - timedelta(days=4)).timestamp()
     os.utime(old, (four_days_ago, four_days_ago))
-    removed = maintenance.remove_orphans(spark, lake.bronze, events, NOW)
+    removed = maintenance.remove_orphans(spark, events, NOW)
     assert [os.path.basename(p) for p in removed] == ["orphan-old.parquet"] and young.exists()
 
-    maintenance.expire_snapshots(spark, lake.bronze, events, NOW + timedelta(days=30))
+    maintenance.expire_snapshots(spark, events, NOW + timedelta(days=30))
     assert spark.sql(f"SELECT count(*) AS n FROM {events}.snapshots").collect()[0]["n"] == 1
     assert len(rows(spark, events)) == 6

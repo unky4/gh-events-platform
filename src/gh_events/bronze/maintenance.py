@@ -57,7 +57,7 @@ def small_file_days(spark: SparkSession, bronze: Bronze, small: int = SMALL_FILE
     return {r["day"]: r["n"] for r in rows}
 
 
-def _table_arg(bronze: Bronze, table: str) -> str:
+def _table_arg(table: str) -> str:
     return table.removeprefix(f"{CATALOG}.")
 
 
@@ -66,7 +66,7 @@ def compact_day(spark: SparkSession, bronze: Bronze, day: date) -> bool:
     where = f"created_at >= TIMESTAMP '{start:%Y-%m-%d %H:%M:%S}' AND created_at < TIMESTAMP '{end:%Y-%m-%d %H:%M:%S}'"
     try:
         r = spark.sql(f"""CALL {CATALOG}.system.rewrite_data_files(
-            table => '{_table_arg(bronze, bronze.events)}', where => "{where}",
+            table => '{_table_arg(bronze.events)}', where => "{where}",
             options => map('target-file-size-bytes', '{TARGET_FILE_BYTES}', 'min-input-files', '2'))""").collect()[0]
     except Exception as e:  # noqa: BLE001 - a failed rewrite changes nothing; the next pass retries from fresh state
         log.warning("compaction of %s aborted (%s); the next pass redoes it", day, str(e).splitlines()[0])
@@ -92,15 +92,17 @@ def _ts(t: datetime) -> str:
     return f"TIMESTAMP '{t.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S}'"
 
 
-def expire_snapshots(spark: SparkSession, bronze: Bronze, table: str, now: datetime,
-                     retention: timedelta = SNAPSHOT_RETENTION) -> int:
-    r = spark.sql(f"CALL {CATALOG}.system.expire_snapshots(table => '{_table_arg(bronze, table)}', "
+def expire_snapshots(spark: SparkSession, table: str, now: datetime, retention: timedelta = SNAPSHOT_RETENTION) -> int:
+    """Any Iceberg table of this catalog (bronze and silver share it)."""
+    r = spark.sql(f"CALL {CATALOG}.system.expire_snapshots(table => '{_table_arg(table)}', "
                   f"older_than => {_ts(now - retention)}, retain_last => 1)").collect()[0]
     return r["deleted_data_files_count"]
 
 
-def remove_orphans(spark: SparkSession, bronze: Bronze, table: str, now: datetime,
-                   min_age: timedelta = ORPHAN_MIN_AGE, dry_run: bool = False) -> list[str]:
-    rows = spark.sql(f"CALL {CATALOG}.system.remove_orphan_files(table => '{_table_arg(bronze, table)}', "
+def remove_orphans(spark: SparkSession, table: str, now: datetime, min_age: timedelta = ORPHAN_MIN_AGE,
+                   dry_run: bool = False) -> list[str]:
+    """Files under the table's folder that no snapshot references (killed writes). ``min_age`` protects files a
+    running write has written but not yet committed."""
+    rows = spark.sql(f"CALL {CATALOG}.system.remove_orphan_files(table => '{_table_arg(table)}', "
                      f"older_than => {_ts(now - min_age)}, dry_run => {str(dry_run).lower()})").collect()
     return [r["orphan_file_location"] for r in rows]

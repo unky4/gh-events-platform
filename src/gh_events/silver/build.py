@@ -35,23 +35,27 @@ class DayFailed(RuntimeError):
     """The day was not published (blocking audit finding or unusable bronze input)."""
 
 
-def bronze_hashes(spark: SparkSession, silver: Silver, start: date | None = None, end: date | None = None) -> dict[date, str]:
-    df = spark.table(silver.bronze.events)
+def _in_range(df: DataFrame, start: date | None, end: date | None) -> DataFrame:
     if start:
         df = df.where(F.col("created_at") >= F.lit(transform.day_bounds(start)[0]))
     if end:
         df = df.where(F.col("created_at") < F.lit(transform.day_bounds(end)[1]))
+    return df
+
+
+def bronze_hashes(spark: SparkSession, silver: Silver, start: date | None = None, end: date | None = None) -> dict[date, str]:
+    df = _in_range(spark.table(silver.bronze.events), start, end)
     return {r["d"]: r["h"] for r in df.groupBy(F.to_date("created_at").alias("d"))
             .agg(transform.input_hash_expr().alias("h")).collect()}
 
 
-def silver_hashes(spark: SparkSession, silver: Silver) -> dict[date, str]:
-    return {r["d"]: r["h"] for r in spark.table(silver.table("events"))
+def silver_hashes(spark: SparkSession, silver: Silver, start: date | None = None, end: date | None = None) -> dict[date, str]:
+    return {r["d"]: r["h"] for r in _in_range(spark.table(silver.table("events")), start, end)
             .groupBy(F.to_date("created_at").alias("d")).agg(F.min("_bronze_input_hash").alias("h")).collect()}
 
 
 def plan(spark: SparkSession, silver: Silver, start: date | None = None, end: date | None = None) -> list[date]:
-    built = silver_hashes(spark, silver)
+    built = silver_hashes(spark, silver, start, end)
     return sorted(d for d, h in bronze_hashes(spark, silver, start, end).items() if built.get(d) != h)
 
 
@@ -138,11 +142,11 @@ def _record(spark, silver, run_id, day, started, input_hash, outcome, bronze_row
         rows = [(run_id, day, *asdict(f).values()) for f in findings]
         spark.createDataFrame(rows, "run_id string, day date, table_name string, check_name string, key string, "
                                     "n bigint, share double, severity string") \
-            .writeTo(silver.table("audit")).append()
+            .coalesce(1).writeTo(silver.table("audit")).append()  # a handful of rows: one file, not one per core
     spark.createDataFrame([(run_id, day, started, _now(), input_hash, outcome, bronze_rows, events_rows, message[:2000])],
                           "run_id string, day date, started_at timestamp, finished_at timestamp, input_hash string, "
                           "outcome string, bronze_rows bigint, events_rows bigint, message string") \
-        .writeTo(silver.table("runs")).append()
+        .coalesce(1).writeTo(silver.table("runs")).append()
 
 
 def build(spark: SparkSession, silver: Silver, contract: Contract, start: date | None = None,

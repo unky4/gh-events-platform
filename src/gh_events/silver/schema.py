@@ -104,6 +104,13 @@ def create_tables(spark, silver: Silver, contract: Contract) -> None:
               f"PARTITIONED BY (day) TBLPROPERTIES ({props})")
     for name, cols in (("audit", AUDIT), ("runs", RUNS)):
         spark.sql(f"CREATE TABLE IF NOT EXISTS {silver.table(name)} ({cols}) USING iceberg TBLPROPERTIES ({props})")
+    for name in all_tables(contract):  # existing tables get property changes too (idempotent)
+        spark.sql(f"ALTER TABLE {silver.table(name)} SET TBLPROPERTIES ({props})")
+
+
+def all_tables(contract: Contract) -> list[str]:
+    """Every silver table name: data tables, quarantine, path baseline, audit and run log."""
+    return [*data_tables(contract), "events_quarantine", "payload_paths", "audit", "runs"]
 
 
 def _add_missing_columns(spark, table: str, ddl: str) -> None:

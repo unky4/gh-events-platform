@@ -25,6 +25,7 @@ advanced) rewrites both.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from pyspark import StorageLevel
@@ -127,7 +128,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
             F.max("_read_pos").alias("last_pos"),
         ).collect()}
         if not counts:
-            return {"hours": 0, "rows": 0, "quarantined": 0}
+            return {"hours": 0, "rows": 0, "quarantined": 0, "source_hours": []}
         hours = sorted(counts)
         facts = _manifest_facts(spark, bronze, hours)
         for f in facts.collect():
@@ -156,7 +157,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
             if c["rescued"]:
                 log.warning("bronze: %s: %d row(s) with rescued (unknown) fields", f"{hour:%Y-%m-%dT%H}", c["rescued"])
         result = {"hours": len(hours), "rows": sum(c["lines"] for c in counts.values()) - total_q,
-                  "quarantined": total_q}
+                  "quarantined": total_q, "source_hours": hours}
         log.info("batch %s: %d hour(s) %s → %s, %d rows, %d quarantined", batch_id, result["hours"],
                  f"{hours[0]:%Y-%m-%dT%H}", f"{hours[-1]:%Y-%m-%dT%H}", result["rows"], total_q)
         return result
@@ -168,15 +169,27 @@ def _with_source(df: DataFrame) -> DataFrame:
     return df.select("value", F.col("_metadata.file_path").alias("_source_file"))
 
 
-def build(spark: SparkSession, bronze: Bronze, max_files_per_batch: int = MAX_FILES_PER_BATCH) -> None:
-    """Process every raw file the checkpoint hasn't seen yet, then stop."""
+def build(spark: SparkSession, bronze: Bronze, max_files_per_batch: int = MAX_FILES_PER_BATCH,
+          on_batch: Callable[[list[datetime]], None] | None = None) -> None:
+    """Process every raw file the checkpoint hasn't seen yet, then stop.
+
+    ``on_batch(hours)`` runs after each batch is published, with the source hours it replaced (used to build silver
+    days as soon as bronze has them). It runs before the checkpoint advances: if the process dies inside it, the
+    batch is re-processed on restart, which replaces the same hours (idempotent).
+    """
+
+    def run(df, batch_id):
+        result = process_batch(spark, bronze, df, batch_id)
+        if on_batch and result["source_hours"]:
+            on_batch(result["source_hours"])
+
     create_tables(spark, bronze)
     stream = (spark.readStream.format("text")
               .option("maxFilesPerTrigger", max_files_per_batch)
               .option("maxFileAge", MAX_FILE_AGE)
               .load(bronze.raw_glob))
     query = (_with_source(stream).writeStream
-             .foreachBatch(lambda df, batch_id: process_batch(spark, bronze, df, batch_id))
+             .foreachBatch(run)
              .option("checkpointLocation", str(bronze.checkpoint))
              .trigger(availableNow=True)
              .start())

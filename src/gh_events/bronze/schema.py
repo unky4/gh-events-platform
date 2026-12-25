@@ -27,6 +27,11 @@ TABLE_PROPERTIES = {
     # Spark sizes write tasks by shuffle bytes, which are bigger than the zstd Parquet they become (calibrated on a 2024 day)
     "write.spark.advisory-partition-size-bytes": str(ADVISORY_PARTITION_BYTES),
     "history.expire.max-snapshot-age-ms": str(SNAPSHOT_MAX_AGE_MS),
+    # Every commit writes a new metadata.json listing all retained snapshots (~1.6 kB each). Kept forever by default,
+    # a full backfill (thousands of commits within the 7-day window) would leave tens of GB of old metadata files.
+    # Time travel reads the snapshots in the *current* file, so old files are only needed for a short history.
+    "write.metadata.delete-after-commit.enabled": "true",
+    "write.metadata.previous-versions-max": "100",
 }
 
 

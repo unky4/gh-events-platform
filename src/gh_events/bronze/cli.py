@@ -85,8 +85,8 @@ def cmd_maintain(spark, bronze: Bronze, dry_run: bool) -> int:
     for table in (bronze.events, bronze.quarantine):
         if not dry_run:
             logging.info("%s: expired snapshots freed %d data file(s)", table,
-                         maintenance.expire_snapshots(spark, bronze, table, now))
-        orphans = maintenance.remove_orphans(spark, bronze, table, now, dry_run=dry_run)
+                         maintenance.expire_snapshots(spark, table, now))
+        orphans = maintenance.remove_orphans(spark, table, now, dry_run=dry_run)
         logging.info("%s: %s %d orphan file(s)", table, "would remove" if dry_run else "removed", len(orphans))
     return 0
 

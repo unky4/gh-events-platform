@@ -95,3 +95,18 @@ rebuilt automatically instead of trusted from a watermark.
   written is what was checked.
 - Bronze rows without `_source_line` (built before ADR-0010) make the day fail with a clear message: the
   duplicate survivor wouldn't be deterministic.
+
+## Implementation notes (full build, 2026-12-25)
+
+- **Silver follows bronze day by day** (`silver/follow.py`, run by `gh-pipeline run`). A silver day D is built as
+  soon as bronze holds every *done* raw hour from D-1 23 to D+1 00 (the hours that can hold D's events). Hours the
+  source never published don't hold a day back; if one appears later, the day's input hash changes and `plan`
+  rebuilds it. One process, one Spark session: bronze and silver take turns instead of competing for the same
+  disk and the SQLite catalog. A silver failure is logged and never stops bronze; a final `gh-silver build` pass
+  rebuilds whatever is still stale.
+- **Maintenance** (`gh-silver maintain`): snapshot expiry (7 days) and orphan removal (older than 3 days) on every
+  silver table, as bronze (ADR-0007); compaction only for the unpartitioned `audit` and `runs` tables. Data tables
+  need none: each day partition is written whole, in one commit.
+- **Old metadata files** are deleted at commit (`write.metadata.delete-after-commit.enabled`, last 100 kept, for
+  bronze too). Every commit rewrites a metadata.json listing all retained snapshots (~1.6 kB each); thousands of
+  backfill commits inside the 7-day window would otherwise leave tens of GB of old metadata files.
