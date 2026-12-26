@@ -2,7 +2,7 @@ version: 2
 sources:
   - name: silver
     description: Silver layer (ADR-0011…0013), Iceberg tables partitioned by day(created_at).
-    schema: silver
+    schema: "{{ env_var('GH_DBT_SILVER_SCHEMA', 'silver') }}"
     tables:
       - name: events
       - name: issues_events

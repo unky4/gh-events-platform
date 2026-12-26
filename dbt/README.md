@@ -49,3 +49,22 @@ Facts join dimensions on ids only, never on names. To join a fact to the name ve
   `--vars '{full_tests: true}'` reconciles every day.
 - Unit tests (`models/marts/_unit_tests.yml`): renames, including a rename within the same second; the issue response
   rules (author, bot, human, PR comments, missing `opened` event); a late reply merging into an old issue.
+
+## First build in a new schema
+
+The incremental unit test needs the target table to exist, so a brand-new schema fails its first `build`.
+Create empty tables first: `./gold.sh dev run --empty --vars '{start_day: …, end_day: …}'`, then `build`.
+
+## Scratch runs and fixtures
+
+`GH_DBT_SCHEMA` (default `gold`) and `GH_DBT_SILVER_SCHEMA` (default `silver`) point a run at other schemas,
+e.g. a small copy of silver in `breakit_silver` written to `breakit_gold`, without touching dev gold.
+The dev catalog reads prod's bronze/silver metadata, which prod prunes after each commit:
+run `./gold.sh dev-refresh` when dev fails with "Failed to open input stream … metadata.json".
+
+## Viewing the structure (lineage)
+
+`./gold.sh dev docs generate --static` writes `target/static_index.html`: one file, open it in a browser.
+It shows every model, its columns, tests and SQL; the graph icon (bottom right) shows the lineage DAG
+from silver sources through staging and intermediate to the marts. `./gold.sh dev docs serve` does the same
+on http://localhost:8080.

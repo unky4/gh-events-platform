@@ -9,7 +9,7 @@ gh_gold:
       type: spark
       method: session
       host: NA
-      schema: gold
+      schema: "{{ env_var('GH_DBT_SCHEMA', 'gold') }}"
       threads: 1
       server_side_parameters:
         spark.master: "local[6]"
