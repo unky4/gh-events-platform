@@ -24,3 +24,6 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0012](0012-silver-schema-drift-policy.md) | Silver schema-drift policy: versioned mappings, contract + baseline, tiered audit | Accepted | 3 |
 | [0013](0013-silver-dedup-and-day-replace.md) | Silver dedup and re-runs: dedup on event_id, replace whole days | Accepted | 3 |
 | [0014](0014-silver-on-pyspark.md) | Silver is built with PySpark | Accepted | 3 |
+| [0015](0015-gold-on-dbt-spark.md) | Gold is built with dbt on Spark (session mode), into the same Iceberg catalog | Accepted | 4 |
+| [0016](0016-gold-model-grain-and-dimensions.md) | Gold model: grain of every table, SCD2 dimensions, metric definitions for Q1–Q3 | Accepted | 4 |
+| [0017](0017-gold-incremental-strategy-and-tests.md) | Gold incremental strategy (2-day lookback + explicit backfills) and dbt tests | Accepted | 4 |

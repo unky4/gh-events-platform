@@ -1,0 +1,17 @@
+version: 2
+models:
+  - name: int_repo_name_days
+    description: "Grain: one repo_id × repo_name × day."
+    data_tests: [{unique_combination: {arguments: {columns: [repo_id, repo_name, day]}}}]
+  - name: int_actor_login_days
+    description: "Grain: one actor_id × actor_login × day."
+    data_tests: [{unique_combination: {arguments: {columns: [actor_id, actor_login, day]}}}]
+  - name: int_bot_accounts
+    description: "Grain: one day × account GitHub typed 'Bot' in a payload user object."
+    data_tests: [{unique_combination: {arguments: {columns: [day, account_id]}}}]
+  - name: int_event_type_daily
+    description: "Grain: one day × event type. Carries silver's bronze input hash per day for the staleness check (Module 6)."
+    data_tests: [{unique_combination: {arguments: {columns: [day, event_type]}}}]
+    columns:
+      - name: event_type
+        data_tests: [{accepted_values: {arguments: {values: "{{ var('event_types') }}"}}}]

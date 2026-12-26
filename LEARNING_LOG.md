@@ -4,17 +4,12 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 3 — Bronze → silver. **Complete (2026-12-24)** (Break it run by the agent, no predictions, at the learner's
-  request). Next: Module 4 (data modelling and dbt).
-- **Last session:** 2026-12-24
-- **Next step:** start Module 4 (branch from `main`). Full build running since 2026-12-25 05:45 UTC: `gh-pipeline run`
-  (bronze, with silver following day by day, then maintenance), ~10–13 days; log `logs/pipeline-20261225-0545.log` on the HDD.
-  Bronze + silver currently hold 9 days: 2015-03-11, 2018-03-14, 2020-03-11, 2024-03-13…16, 2025-04-16, 2025-10-15,
-  2026-01-14 (one hour).
-  4 orphan files from M2 Break it exp. 1 remain in day 2024-03-13; `gh-bronze maintain` removes them from 2026-12-26.
-  Old PyIceberg lakehouse moved aside to `lakehouse.pyiceberg-20261223` on the HDD.
-  Full backfill running in the background (log `logs/full-backfill-20261223-0440.log` on the HDD); at 2025-04-30 on
-  2026-12-24 12:00, ~a day left. Sample hours 2025-10-15T15, 2026-01-14T15, 2026-06-17T15 fetched separately.
+- **Module:** 4 — Data modelling and dbt. Branch `m4-modelling`. **Phase: complete (2026-12-26).** Next: Module 5 (Orchestration).
+  ADR-0015…0017 accepted. dbt project in `dbt/`, built and tested on the **dev** catalog copy (`data/dev-lakehouse`).
+- **Last session:** 2026-12-26
+- **Next step:** merge `m4-modelling`, start Module 5. **Carry-over — prod gold not built yet:** needs the real
+  catalog's V0→V1 upgrade (backup first, ask learner) and the full pipeline run to finish (was at 2017-01-15 on
+  2026-12-26 09:00; log `logs/pipeline-20261225-0545.log` on the HDD).
 - **Pace (since 2026-12-24):** learner asked to move faster. Agent drafts proposals/ADRs from choices made in
   discussion; learner reviews. Challenge scenarios are folded into the ADRs.
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
@@ -117,6 +112,18 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - **Done when:** one-day query read 4 files (its partition only); **0.02 s bronze vs 46.6 s raw json.gz**.
 - Envelope subkeys profiled: `actor.display_login` appears from 2016 (NULL in 2015). Full build estimate: ~2,200 "2024-day equivalents" × 260 s ≈ 6–7 days.
 
+## Build results (Module 4, 2026-12-26)
+
+- dbt-core 1.12.8 + dbt-spark 1.11.1 (session mode), `pyproject` extra `gold`; dbt v2 (Fusion) skipped: Spark adapter preview, Spark 3.0 only.
+- Feasibility: views need the Iceberg JDBC catalog at **schema V1** (adds `iceberg_type` column); tested on a copy.
+- 25 models (7 staging views, 4 intermediate, 5 facts, 3 dims, 3 marts + fct_events view), 1 seed (`ai_tools`, 21 patterns),
+  28 data tests, 3 unit tests: all pass. 4 days of 2024 ≈ 3.6 min, 90 days of 2015 ≈ 7.7 min (pipeline running alongside).
+- **Idempotent:** same range run twice → identical row-hash fingerprints for all 9 tables (incl. issue/PR merges).
+- Real-data findings: a repo renamed **within one second** (key → `(id, version)`, ties by event id); **2 ForkEvents with NULL repo**
+  on 2026-01-14; kubernetes `_copy` flip visible in `dim_repo`; spam-like repo with ~8,900 issues/month and 0 replies (Q3 must filter).
+- Dev-sample illustration (partial months): AI signals 0.28% of events in Apr 2025 → 2.5% in Oct 2025 (codex branches dominate);
+  ~40% of 2015 issues got a reply in the data; bots answered ~8% of answered issues in March 2024.
+
 ## Facts measured in Module 3 (2026-12-24)
 
 - **Payload width** (2024-03-14T15, 304,768 events): 15 types, 1 (Watch) to 482 (PR review comment) leaf fields,
@@ -131,6 +138,29 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   file, lines tens apart (event `36497197579` 3× on lines 31066/31083/31112 of 2024-03-13-5). ~1 in 1.5M. Verified in raw.
 - **No lateness:** 0 of 21.0M rows outside their file's hour (offsets 0–3,599 s). Files are grouped by event time.
 - Bronze lacked a raw line number (→ ADR-0010).
+
+## Decisions (Module 4, in discussion 2026-12-26; ADRs not yet written)
+
+- **Measured (2015, silver):** 436,020 of 14.0M repo_ids seen under >1 name; 764,904 names used by >1 repo_id
+  (deleted + recreated); 73,074 of 4.3M actors under >1 login; 9,223 logins on >1 actor_id; 7,355 repos with
+  interleaved names (e.g. `kubernetes_copy` for one hour). → join on ids only; SCD2 (if chosen) via gaps-and-islands.
+- **dbt engine: B, dbt-spark (session mode)** writing Iceberg gold in the same catalog. Reason: fewer engines and
+  moving parts beat start-up time; businesses run dbt on the engine that serves their lakehouse. Risks for the ADR:
+  session mode is local-only (adapter changes in M7); SQLite catalog lock contention with the running pipeline.
+  **Pending feasibility check** (dbt-spark 1.11 + Spark 4.1 + Iceberg 1.11, one table in our catalog).
+- **Incremental: lookback window N = 2 days** for routine runs + explicit date-range backfills for known
+  re-publishes (industry pattern). Full history loaded once by a full build. Daily facts: `insert_overwrite` by day;
+  issue/PR accumulating snapshots: `merge` with idempotent milestones (least/greatest/ever-true; changed from
+  "recompute from full history" in ADR drafting: avoids scanning all comments per run); dims + marts: daily full
+  rebuild from compact intermediates. Risk: a forgotten backfill → silent staleness; mitigation: M6 check of silver input hashes vs gold.
+- **Tests:** dbt data tests (grain unique/not_null, SCD2 no-overlap + one current, silver↔gold reconciliation = error;
+  statistical = warn; window-limited on big facts, full weekly) + dbt unit tests on fixtures (rename case) in CI.
+- **Marts draft:** dim_repo, dim_actor, dim_date, seed dim_ai_tool; fct_events (view), fct_ai_signals (event × signal),
+  fct_issues + fct_pull_requests (accumulating), fct_repo_daily_activity (sparse periodic), mart_q1/q2/q3.
+  Learner: fct_events = **view** over silver; bot = `[bot]` suffix **or** GitHub `user.type = 'Bot'`;
+  fct_issues keeps **all** issues with flags, analysts filter (agent added: the published mart_q2 still needs one
+  agreed definition). SCD choice: learner didn't know → agent recommended SCD2 + current name column (pending).
+  Right-censoring: publish only months whose issues had ≥ 30 days to get a reply.
 
 ## Decisions (Module 3: ADR-0010…0014, accepted 2026-12-24)
 
@@ -252,6 +282,12 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - M3 — pure deterministic rows + run log; checksum-verifiable re-runs
 - M3 — contract vs baseline (normalisation of deviance); WAP audit step; invariants block, drift alerts; alert fatigue
 - M3 — engine choice: format/catalog support and number of engines to operate beat raw speed
+- M4 — grain first; mixed grain gives plausible wrong numbers; facts vs dimensions
+- M4 — transaction / periodic snapshot (dense vs sparse) / accumulating snapshot (rows update)
+- M4 — names vs ids (splits and merges); SCD1 vs SCD2 (+ current-name column); gaps and islands; why not dbt snapshot
+- M4 — dbt: models, ref() DAG, materialisations, adapters, staging/intermediate/marts; dbt v1 vs v2 (Fusion)
+- M4 — incremental strategies (append, insert_overwrite, merge, microbatch); lookback window + explicit backfills; watermark trap
+- M4 — data tests vs unit tests; severity; tests can't see missing rows; right-censoring
 
 ## Open questions
 
@@ -386,6 +422,22 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Implementation note in ADR-0013: publish = `overwrite(day filter)` per table (a day is a whole partition), audit on the
   DataFrames before writing; no WAP branch needed for silver.
 
+## Break it (Module 4, 2026-12-26; run by the agent, reported as 3 Q&A)
+
+Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 131839854, copied to `breakit_silver`
+(95,606 events, 9,540 repos), gold written to `breakit_gold` via `GH_DBT_SCHEMA` / `GH_DBT_SILVER_SCHEMA`. 57/57 pass.
+1. **Rename:** braver/Sass → SublimeText/Sass (2024-03-16 13:12:56) → 2 versions. Point-in-time join: 5 events → v1,
+   63 → v2; whole fixture 95,606 events match exactly one version, 0 name mismatches. Joining on the current name
+   instead silently drops the 5 pre-rename events.
+2. **Late events:** injected a reply on 03-16 (inside the 2-day window) and one on 03-14 (outside). Plain incremental run:
+   the first merged into an issue opened 03-14; the second was silently missed **with 57/57 passing**. The
+   `full_tests` reconciliation failed on 03-14 only; a one-day backfill fixed it and left the other issue's later reply
+   intact (least/greatest merge).
+3. **Broken relationship:** deleting only v1 of the renamed repo passed `relationships` (repo_id still exists) and was
+   caught by `scd2_valid` (version gap). Deleting all versions of a repo failed both.
+- Found along the way: the dev catalog copy went stale (prod prunes old metadata) → `dev-refresh` now re-points
+  bronze/silver and keeps dev gold. A new schema's first `build` fails the incremental unit test → `run --empty` first.
+
 ## Break it (Module 3, 2026-12-24; run by the agent at the learner's request, no predictions)
 
 - Teacher-notes exercises (duplicate, 3× re-run identical, unknown field/type, malformed line) are automated tests;
@@ -398,6 +450,18 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
    Tutor slip: first two kill attempts used `setsid`, which forked; two untracked runs kept going until found and killed.
 - Not tested: two concurrent silver runs on the same day (both stray runs died before publishing).
 
+## Mistakes and lessons (Module 4)
+
+- Didn't know what Q2 was any more → restate context. Answered "one issue" correctly for its grain.
+- Said "the analyst can filter it as he wants" → right for `fct_issues` (keep every issue + flags), wrong for the
+  published mart: one agreed definition per metric, or two analysts publish different numbers.
+- Asked whether businesses pick simplicity or cost → simplicity (people cost more than compute) at small/medium scale;
+  production runs dbt on the engine that already serves the lakehouse.
+- Tutor: changed the snapshot design from "recompute touched issues from full history" to idempotent least/greatest merges
+  while drafting the ADR (flagged in review). Started an unbounded `--full-refresh` on dev (all 2015–16) and stopped it:
+  dev builds always take a date range.
+- Tutor: first draft used `(id, valid_from)` as the SCD2 key; a same-second rename in real data broke it.
+
 ## Mistakes and lessons (Module 3)
 
 - Answered "NULL" for 2026 `merged_at` → it's derivable from the `merged` event's `created_at`; NULL only when truly unknown.
@@ -405,6 +469,16 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Proposed dedup order "by raw line number" → right idea, but bronze had no such column (→ ADR-0010). Check the data exists.
 - Tutor: overstated "dbt does MERGE" → dbt's default is view/table; merge is only the default *incremental* strategy on most warehouses.
 - Tutor: M0 "no duplicate ids" held for 5 quiet hours only; 4 full days showed real source duplicates.
+
+## Reflection (Module 4)
+
+1. **Surprise:** joining on names fails silently. No error, just wrong numbers.
+2. **100x:** dbt on a cluster/warehouse (same models, new profile); reconcile only days whose input hash changed instead
+   of full scans; incremental SCD2 (only ids with new observations); merges pruned to touched partitions + compaction.
+   (Learner named the engine; agent filled in the rest.)
+3. **Interview (SCD2):** learner: "don't lose previous data, let the analyst decide". Strengthened: names change *and are
+   reused* (765k reused in 2015), so facts join on ids and point-in-time to the name valid then; current name on every
+   row avoids self-joins; cost = harder joins, and a same-second rename forced key (id, version).
 
 ## Reflection (Module 3)
 
@@ -467,3 +541,4 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 | 2026-12-24 | 2 | Break it → Reflect | Four experiments (kill midway, fat-finger delete + time travel + recovery from raw, hourly vs daily on March 2024, WAP vs concurrent compaction). Found and fixed the OS-disk spill and the cached-parse OOM; conflict → `BatchFailed` + test. Cleaned up 124 GB of throwaway data. Reflect done. **Module 2 complete.** |
 | 2026-12-24 | 3 | Explore → Decide | Branch `m3-silver`. Seven topics with measurements: silver's purpose, table shape (1,033 payload paths), era drift over 8 sample hours (breaking changes Apr–Oct 2025; late-2025 merges missing = coverage), dedup (14 real source duplicates in 21M), no lateness (0 of 21M), engine, drift detection. Learner asked for a faster pace: agent drafted ADR-0010…0014 with Challenge folded in (incl. no cross-table atomicity → `_bronze_input_hash`); learner accepted all. Build: `_source_line` in bronze; silver package + `gh-silver`; 103 tests; 340 → 217 s/day after profiling, byte-identical; era check on 9 days (0 drift except 5 empty payloads; merge gap confirmed on a full day). Break it run by the agent (contract missing PR v2; kill -9 mid-publish). Reflect. **Module 3 complete.** |
 | 2026-12-25 | 3 | (post-module) | Backfill finished (54,529 done, 257 missing at source, 1 failed: empty gzip 2016-01-28T01). Added silver maintenance, metadata-file cleanup, and `gh-pipeline run`: silver follows bronze day by day in one process. Full build started 05:45 UTC (log `logs/pipeline-20261225-0545.log` on the HDD); first silver day after 16 min. |
+| 2026-12-26 | 4 | Explore → Build | Branch `m4-modelling`. Learner asked for compact replies, fewer questions, unchanged curriculum. Seven topics (grain, fact types, renames measured on 2015: 436k renamed repos / 765k reused names, dbt, incremental, tests, marts). Chose dbt-spark (simplicity over start-up cost), 2-day lookback + backfills, fct_events view, bot = suffix or type Bot, SCD2 + current name (agent recommendation). Feasibility check passed (catalog V1 needed for views). ADR-0015…0017 accepted. Built 25 models, 31 tests on dev; idempotent re-run; Q1–Q3 answerable. Committed. Break it on a 3-day fixture (rename, late events, broken relationship); dev-refresh fixed; static dbt docs for lineage. Reflect. **Module 4 complete** (prod gold carried over). |

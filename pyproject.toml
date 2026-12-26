@@ -11,6 +11,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# ADR-0015: gold is a dbt project (dbt/), run on Spark in session mode. dbt v1: v2's Spark adapter is a preview.
+gold = ["dbt-core==1.12.8", "dbt-spark[session]==1.11.1"]
 
 [project.scripts]
 gh-ingest = "gh_events.ingest.cli:main"

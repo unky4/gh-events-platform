@@ -1,0 +1,22 @@
+tool,signal_type,match,pattern
+claude,actor,exact,claude[bot]
+claude,branch,prefix,claude/
+claude,trailer,contains,co-authored-by: claude
+claude,trailer,contains,generated with [claude code]
+claude,pr_body,contains,generated with [claude code]
+codex,actor,exact,chatgpt-codex-connector[bot]
+codex,branch,prefix,codex/
+codex,pr_body,contains,chatgpt.com/codex/tasks
+copilot,actor,exact,copilot-swe-agent[bot]
+copilot,actor,exact,copilot-pull-request-reviewer[bot]
+copilot,branch,prefix,copilot/
+copilot,trailer,contains,co-authored-by: copilot
+cursor,actor,exact,cursor[bot]
+cursor,branch,prefix,cursor/
+cursor,trailer,contains,co-authored-by: cursor
+devin,actor,exact,devin-ai-integration[bot]
+devin,branch,prefix,devin/
+devin,pr_body,contains,app.devin.ai/sessions
+jules,actor,exact,google-labs-jules[bot]
+gemini,actor,exact,gemini-code-assist[bot]
+coderabbit,actor,exact,coderabbitai[bot]

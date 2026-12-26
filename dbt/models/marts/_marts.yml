@@ -1,0 +1,81 @@
+version: 2
+
+models:
+  - name: fct_events
+    description: "Transaction fact. Grain: one event. A view over silver events (ADR-0016)."
+
+  - name: fct_ai_signals
+    description: "Transaction fact. Grain: one event × signal type × tool (Q1)."
+    data_tests:
+      - unique_combination: {arguments: {columns: [event_id, signal_type, tool]}, config: {where: "day >= '{{ var('test_from_day', '1970-01-01') }}'"}}
+    columns:
+      - name: repo_id
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_repo'), field: repo_id}, config: {where: "day >= '{{ var('test_from_day', '1970-01-01') }}'"}}
+      - name: signal_type
+        data_tests: [{accepted_values: {arguments: {values: [actor, branch, trailer, pr_body]}}}]
+
+  - name: fct_repo_daily_activity
+    description: >
+      Periodic snapshot, sparse. Grain: one repo × day with at least one event; no row = no activity.
+      n_distinct_actors is not additive across days. n_prs_merged NULL = merge status unknown (coverage), never 0.
+    data_tests:
+      - unique_combination: {arguments: {columns: [repo_id, day]}, config: {where: "day >= '{{ var('test_from_day', '1970-01-01') }}'"}}
+    columns:
+      - name: repo_id
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_repo'), field: repo_id}, config: {where: "day >= '{{ var('test_from_day', '1970-01-01') }}'"}}
+
+  - name: fct_issues
+    description: >
+      Accumulating snapshot. Grain: one issue (not a pull request). Milestones merge idempotently.
+      first_response = first comment by someone other than the author; human = that comment's author not a bot.
+    columns:
+      - name: issue_id
+        data_tests: [unique, not_null]
+      - name: repo_id
+        data_tests: [not_null]
+      - name: opened_at
+        data_tests: [not_null]
+
+  - name: fct_pull_requests
+    description: "Accumulating snapshot. Grain: one pull request. NULL merged_at after mid-2025 is coverage loss."
+    columns:
+      - name: pr_id
+        data_tests: [unique, not_null]
+      - name: merged_at_source
+        data_tests: [{accepted_values: {arguments: {values: [payload, event_time]}}}]
+
+  - name: dim_repo
+    description: "SCD Type 2. Grain: one name version of one repo (repo_id, version). current_repo_name on every row."
+    data_tests:
+      - unique_combination: {arguments: {columns: [repo_id, version]}}
+      - scd2_valid: {arguments: {id_column: repo_id}}
+    columns:
+      - name: repo_id
+        data_tests: [not_null]
+
+  - name: dim_actor
+    description: "SCD Type 2. Grain: one login version of one actor (actor_id, version). current_actor_login and is_bot on every row."
+    data_tests:
+      - unique_combination: {arguments: {columns: [actor_id, version]}}
+      - scd2_valid: {arguments: {id_column: actor_id}}
+
+  - name: dim_date
+    description: "Grain: one calendar day."
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+
+  - name: mart_q1_ai_monthly
+    description: "Q1. Grain: month × tool × event type (tool 'any' and event_type 'all' are rollups)."
+    data_tests: [{unique_combination: {arguments: {columns: [month, tool, event_type]}}}]
+
+  - name: mart_q2_issue_response_monthly
+    description: "Q2. Grain: repo × month of opening. Published months only (30-day censoring rule)."
+    data_tests: [{unique_combination: {arguments: {columns: [repo_id, month]}}}]
+
+  - name: mart_q3_repo_month
+    description: "Q3. Grain: repo × month: human-only response time plus AI adoption."
+    data_tests: [{unique_combination: {arguments: {columns: [repo_id, month]}}}]
