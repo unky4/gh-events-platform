@@ -1,0 +1,40 @@
+# Gold layer (ADR-0015…0017): dbt on Spark, Iceberg tables in the same catalog as bronze and silver.
+name: gh_gold
+version: "0.1.0"
+profile: gh_gold
+config-version: 2
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  lookback_days: 2              # ADR-0017: today + yesterday, anchored on the target's latest day
+  start_day: null               # backfill: --vars '{start_day: 2019-03-01, end_day: 2019-03-31}'
+  end_day: null
+  trusted_end: "2026-02-28"     # last day of trusted data (docs/requirements.md); marts stop here
+  response_censor_days: 30      # ADR-0016: a Q2 month is published only if its issues had 30 days to get a reply
+  event_types: [CommitCommentEvent, CreateEvent, DeleteEvent, DiscussionEvent, ForkEvent, GollumEvent,
+                IssueCommentEvent, IssuesEvent, MemberEvent, PublicEvent, PullRequestEvent,
+                PullRequestReviewCommentEvent, PullRequestReviewEvent, PushEvent, ReleaseEvent, WatchEvent]
+
+models:
+  gh_gold:
+    +file_format: iceberg
+    +tblproperties:
+      format-version: "2"
+      write.metadata.delete-after-commit.enabled: "true"
+      write.metadata.previous-versions-max: "100"
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: incremental
+    marts:
+      +materialized: table
+
+seeds:
+  gh_gold:
+    +file_format: iceberg
+
+data_tests:
+  gh_gold:
+    +severity: error

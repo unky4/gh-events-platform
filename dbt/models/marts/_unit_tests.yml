@@ -1,0 +1,87 @@
+version: 2
+# dbt unit tests (ADR-0017): model logic on made-up rows. Run with: ./gold.sh dev test --select "test_type:unit"
+unit_tests:
+  - name: dim_repo_versions_from_renames
+    description: >
+      Repo 1 is renamed a → b on day 3, flips back to a on day 4. Repo 2 never changes. Repo 3 is renamed twice
+      within the same second (real case, 2024-03-13): the tie is broken by event id, the first version has zero length.
+    model: dim_repo
+    given:
+      - input: ref('int_repo_name_days')
+        rows:
+          - {repo_id: 1, repo_name: o/a, day: 2024-03-01, first_seen_at: "2024-03-01 10:00:00", last_seen_at: "2024-03-01 11:00:00", first_event_id: 10}
+          - {repo_id: 1, repo_name: o/a, day: 2024-03-02, first_seen_at: "2024-03-02 09:00:00", last_seen_at: "2024-03-02 09:30:00", first_event_id: 20}
+          - {repo_id: 1, repo_name: o/b, day: 2024-03-03, first_seen_at: "2024-03-03 08:00:00", last_seen_at: "2024-03-03 08:00:00", first_event_id: 30}
+          - {repo_id: 1, repo_name: o/a, day: 2024-03-04, first_seen_at: "2024-03-04 12:00:00", last_seen_at: "2024-03-04 12:00:00", first_event_id: 40}
+          - {repo_id: 2, repo_name: o/c, day: 2024-03-01, first_seen_at: "2024-03-01 00:00:01", last_seen_at: "2024-03-01 23:00:00", first_event_id: 11}
+          - {repo_id: 2, repo_name: o/c, day: 2024-03-02, first_seen_at: "2024-03-02 00:00:01", last_seen_at: "2024-03-02 05:00:00", first_event_id: 21}
+          - {repo_id: 3, repo_name: m/test, day: 2024-03-13, first_seen_at: "2024-03-13 22:23:43", last_seen_at: "2024-03-13 22:23:43", first_event_id: 501}
+          - {repo_id: 3, repo_name: m/updated, day: 2024-03-13, first_seen_at: "2024-03-13 22:23:43", last_seen_at: "2024-03-13 22:23:43", first_event_id: 502}
+    expect:
+      rows:
+        - {repo_id: 1, version: 1, repo_name: o/a, valid_from: "2024-03-01 10:00:00", valid_to: "2024-03-03 08:00:00", is_current: false, current_repo_name: o/a}
+        - {repo_id: 1, version: 2, repo_name: o/b, valid_from: "2024-03-03 08:00:00", valid_to: "2024-03-04 12:00:00", is_current: false, current_repo_name: o/a}
+        - {repo_id: 1, version: 3, repo_name: o/a, valid_from: "2024-03-04 12:00:00", valid_to: null, is_current: true, current_repo_name: o/a}
+        - {repo_id: 2, version: 1, repo_name: o/c, valid_from: "2024-03-01 00:00:01", valid_to: null, is_current: true, current_repo_name: o/c}
+        - {repo_id: 3, version: 1, repo_name: m/test, valid_from: "2024-03-13 22:23:43", valid_to: "2024-03-13 22:23:43", is_current: false, current_repo_name: m/updated}
+        - {repo_id: 3, version: 2, repo_name: m/updated, valid_from: "2024-03-13 22:23:43", valid_to: null, is_current: true, current_repo_name: m/updated}
+
+  - name: fct_issues_response_rules
+    description: >
+      Issue 10 (author 100): the author's own comment is not a response; a bot comment (login [bot]) is the first
+      response; a human comment is the first human response; a comment on a PR is ignored. Issue 11 has no opened
+      event (source gap): it gets a row from its comment, has_opened_event false, opened_at from issue_created_at.
+    model: fct_issues
+    overrides:
+      macros: {is_incremental: false}
+      vars: {start_day: "2024-03-13", end_day: "2024-03-13"}
+    given:
+      - input: ref('stg_issues_events')
+        rows:
+          - {event_id: 1, created_at: "2024-03-13 10:00:00", day: 2024-03-13, repo_id: 7, action: opened, issue_id: 10, issue_number: 1, issue_author_id: 100, issue_created_at: "2024-03-13 10:00:00", is_pull_request: false}
+      - input: ref('stg_issue_comment_events')
+        rows:
+          - {event_id: 2, created_at: "2024-03-13 10:05:00", day: 2024-03-13, repo_id: 7, comment_author_id: 100, comment_author_type: User, issue_id: 10, issue_number: 1, issue_author_id: 100, issue_created_at: "2024-03-13 10:00:00", is_pull_request: false}
+          - {event_id: 3, created_at: "2024-03-13 10:10:00", day: 2024-03-13, repo_id: 7, comment_author_id: 200, comment_author_type: User, issue_id: 10, issue_number: 1, issue_author_id: 100, issue_created_at: "2024-03-13 10:00:00", is_pull_request: false}
+          - {event_id: 4, created_at: "2024-03-13 11:00:00", day: 2024-03-13, repo_id: 7, comment_author_id: 300, comment_author_type: User, issue_id: 10, issue_number: 1, issue_author_id: 100, issue_created_at: "2024-03-13 10:00:00", is_pull_request: false}
+          - {event_id: 5, created_at: "2024-03-13 10:01:00", day: 2024-03-13, repo_id: 7, comment_author_id: 400, comment_author_type: User, issue_id: 99, issue_number: 2, issue_author_id: 100, issue_created_at: "2024-03-13 09:00:00", is_pull_request: true}
+          - {event_id: 6, created_at: "2024-03-13 12:00:00", day: 2024-03-13, repo_id: 7, comment_author_id: 300, comment_author_type: User, issue_id: 11, issue_number: 3, issue_author_id: 101, issue_created_at: "2024-03-12 08:00:00", is_pull_request: false}
+      - input: ref('stg_events')
+        rows:
+          - {event_id: 2, day: 2024-03-13, created_at: "2024-03-13 10:05:00", actor_login: author}
+          - {event_id: 3, day: 2024-03-13, created_at: "2024-03-13 10:10:00", actor_login: "helper[bot]"}
+          - {event_id: 4, day: 2024-03-13, created_at: "2024-03-13 11:00:00", actor_login: maintainer}
+          - {event_id: 5, day: 2024-03-13, created_at: "2024-03-13 10:01:00", actor_login: someone}
+          - {event_id: 6, day: 2024-03-13, created_at: "2024-03-13 12:00:00", actor_login: maintainer}
+    expect:
+      rows:
+        - {issue_id: 10, has_opened_event: true, opened_at: "2024-03-13 10:00:00", opened_at_source: opened_event, first_response_at: "2024-03-13 10:10:00", first_responder_id: 200, first_human_response_at: "2024-03-13 11:00:00", first_human_responder_id: 300}
+        - {issue_id: 11, has_opened_event: false, opened_at: "2024-03-12 08:00:00", opened_at_source: issue_created_at, first_response_at: "2024-03-13 12:00:00", first_responder_id: 300, first_human_response_at: "2024-03-13 12:00:00", first_human_responder_id: 300}
+
+  - name: fct_issues_late_reply_merges_idempotently
+    description: >
+      Incremental run: issue 10 was opened in 2022 with no reply. A human replies on 2024-03-13. The row keeps
+      its 2022 opened_at and gains the reply. An older, earlier reply already stored is never replaced by a later one.
+    model: fct_issues
+    overrides:
+      macros: {is_incremental: true}
+      vars: {start_day: "2024-03-13", end_day: "2024-03-13"}
+    given:
+      - input: this
+        rows:
+          - {issue_id: 10, repo_id: 7, issue_number: 1, author_id: 100, opened_event_at: "2022-01-01 00:00:00", issue_created_at: "2022-01-01 00:00:00", first_seen_at: "2022-01-01 00:00:00", last_event_at: "2022-01-01 00:00:00"}
+          - {issue_id: 12, repo_id: 7, issue_number: 4, author_id: 100, opened_event_at: "2023-01-01 00:00:00", issue_created_at: "2023-01-01 00:00:00", first_seen_at: "2023-01-01 00:00:00", last_event_at: "2023-01-02 00:00:00", first_response_at: "2023-01-02 00:00:00", first_responder_id: 500, first_human_response_at: "2023-01-02 00:00:00", first_human_responder_id: 500}
+      - input: ref('stg_issues_events')
+        rows: []
+      - input: ref('stg_issue_comment_events')
+        rows:
+          - {event_id: 7, created_at: "2024-03-13 09:00:00", day: 2024-03-13, repo_id: 7, comment_author_id: 300, comment_author_type: User, issue_id: 10, issue_number: 1, issue_author_id: 100, issue_created_at: "2022-01-01 00:00:00", is_pull_request: false}
+          - {event_id: 8, created_at: "2024-03-13 09:30:00", day: 2024-03-13, repo_id: 7, comment_author_id: 301, comment_author_type: User, issue_id: 12, issue_number: 4, issue_author_id: 100, issue_created_at: "2023-01-01 00:00:00", is_pull_request: false}
+      - input: ref('stg_events')
+        rows:
+          - {event_id: 7, day: 2024-03-13, created_at: "2024-03-13 09:00:00", actor_login: maintainer}
+          - {event_id: 8, day: 2024-03-13, created_at: "2024-03-13 09:30:00", actor_login: other}
+    expect:
+      rows:
+        - {issue_id: 10, opened_at: "2022-01-01 00:00:00", last_event_at: "2024-03-13 09:00:00", first_response_at: "2024-03-13 09:00:00", first_responder_id: 300}
+        - {issue_id: 12, opened_at: "2023-01-01 00:00:00", last_event_at: "2024-03-13 09:30:00", first_response_at: "2023-01-02 00:00:00", first_responder_id: 500}

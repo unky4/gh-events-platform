@@ -1,0 +1,15 @@
+version: 2
+seeds:
+  - name: ai_tools
+    description: >
+      Visible AI-agent signals (ADR-0016, Q1). A starter list and a lower bound by construction: AI used without a
+      signature is invisible. Patterns are lowercase. match = exact (whole value), prefix, or contains.
+      signal_type: actor (envelope login), branch (push ref / created branch / PR head branch),
+      trailer (commit message; commit messages exist only until ~Sep 2025), pr_body (PR description; until ~Sep 2025).
+    config:
+      column_types: {tool: string, signal_type: string, match: string, pattern: string}
+    columns:
+      - name: signal_type
+        data_tests: [{accepted_values: {arguments: {values: [actor, branch, trailer, pr_body]}}}]
+      - name: match
+        data_tests: [{accepted_values: {arguments: {values: [exact, prefix, contains]}}}]

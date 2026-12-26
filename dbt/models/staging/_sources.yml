@@ -1,0 +1,13 @@
+version: 2
+sources:
+  - name: silver
+    description: Silver layer (ADR-0011…0013), Iceberg tables partitioned by day(created_at).
+    schema: silver
+    tables:
+      - name: events
+      - name: issues_events
+      - name: issue_comment_events
+      - name: pull_request_events
+      - name: push_events
+      - name: push_commits
+      - name: create_events
