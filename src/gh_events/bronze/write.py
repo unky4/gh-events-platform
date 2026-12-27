@@ -78,6 +78,22 @@ def _check_contiguous(counts: dict) -> None:
                               f"can't be derived (ADR-0010); this needs a code fix, not a re-run")
 
 
+# ADR-0022: more than this share of an hour's lines quarantined (and at least QUARANTINE_MIN of them) means our
+# parser is wrong, not the source: block the batch instead of publishing a mostly-quarantined hour. Measured before
+# setting it: 0 quarantined lines in every batch of 2015-01 → 2018-08.
+QUARANTINE_MAX_SHARE = 0.001
+QUARANTINE_MIN = 10
+
+
+def _check_quarantine_share(counts: dict) -> None:
+    bad = [(h, c["quarantined"], c["lines"]) for h, c in sorted(counts.items())
+           if c["quarantined"] >= QUARANTINE_MIN and c["quarantined"] > QUARANTINE_MAX_SHARE * c["lines"]]
+    if bad:
+        detail = ", ".join(f"{h:%Y-%m-%dT%H} {q}/{n}" for h, q, n in bad)
+        raise BatchFailed(f"too many quarantined lines ({detail}; limit {QUARANTINE_MAX_SHARE:.1%}): probably a "
+                          f"parsing bug; nothing published. Check a few of the raw lines against bronze/parse.py")
+
+
 WRITE_BRANCH = "bronze_write"
 
 
@@ -128,7 +144,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
             F.max("_read_pos").alias("last_pos"),
         ).collect()}
         if not counts:
-            return {"hours": 0, "rows": 0, "quarantined": 0, "source_hours": []}
+            return {"hours": 0, "rows": 0, "quarantined": 0, "rescued": 0, "source_hours": []}
         hours = sorted(counts)
         facts = _manifest_facts(spark, bronze, hours)
         for f in facts.collect():
@@ -137,6 +153,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
                 raise BatchFailed(f"{f['_source_hour']:%Y-%m-%dT%H}: read {got} lines, raw manifest says "
                                   f"{f['expected_lines']}; run `gh-ingest scrub` on that hour")
         _check_contiguous(counts)
+        _check_quarantine_share(counts)
         first_pos = spark.createDataFrame([(h, counts[h]["first_pos"]) for h in hours],
                                           "_source_hour timestamp, _first_pos bigint")
 
@@ -157,7 +174,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
             if c["rescued"]:
                 log.warning("bronze: %s: %d row(s) with rescued (unknown) fields", f"{hour:%Y-%m-%dT%H}", c["rescued"])
         result = {"hours": len(hours), "rows": sum(c["lines"] for c in counts.values()) - total_q,
-                  "quarantined": total_q, "source_hours": hours}
+                  "quarantined": total_q, "rescued": sum(c["rescued"] for c in counts.values()), "source_hours": hours}
         log.info("batch %s: %d hour(s) %s → %s, %d rows, %d quarantined", batch_id, result["hours"],
                  f"{hours[0]:%Y-%m-%dT%H}", f"{hours[-1]:%Y-%m-%dT%H}", result["rows"], total_q)
         return result
@@ -213,7 +230,7 @@ def rebuild(spark: SparkSession, bronze: Bronze, hours: list[datetime]) -> dict:
     for h in hours:
         if storage.exists(keys.raw_key(h)):
             by_day.setdefault(h.date(), []).append(str(storage.path(keys.raw_key(h))))
-    total = {"hours": 0, "rows": 0, "quarantined": 0}
+    total = {"hours": 0, "rows": 0, "quarantined": 0, "rescued": 0}
     for i, (day, paths) in enumerate(sorted(by_day.items()), 1):
         r = process_batch(spark, bronze, _with_source(spark.read.format("text").load(paths)), batch_id=f"rebuild {day} [{i}/{len(by_day)}]")
         for k in total:

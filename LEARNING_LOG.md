@@ -4,14 +4,13 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 5 — Orchestration. Branch `m5-orchestration`. **Phase: Reflect done (2026-12-27). Module 5 complete pending commit/merge; prod adoption after `gh-pipeline` finishes.**
-  ADR-0018…0020 accepted, ADR-0021 (gold reprocesses changed silver days) accepted. Dev lake `data/dev-orch`, 2015-01-01…10.
+- **Module:** 6 — Data quality and observability. Branch `m6-quality` (from `main` after the M5 merge). **Phase: Build done (2026-12-27); next: Break it.** ADR-0022 accepted.
 - **Last session:** 2026-12-27
-- **Next step:** Break it (hour 07 fails permanently; backfill a week with the queue), then Reflect. Prod adoption
-  after the pipeline run ends + catalog V1 backup (ask learner).
-  **Carry-over — prod gold not built yet:** needs the real catalog's V0→V1 upgrade (backup first, ask learner) and
-  the full pipeline run to finish (was at 2017-07-12 on 2026-12-26 16:19; log `logs/pipeline-20261225-0545.log`
-  on the HDD). Prod Dagster adoption (`adopt` job) comes after both.
+- **Next step:** Break it: inject duplicate ids, null `created_at`, a truncated file, a missing hour, a 10× spike
+  (+ a deleted silver hour through Dagster: mismatch → repair → ok), each caught at the intended layer/severity.
+  **Carry-over — prod pipeline stopped** 2026-12-27 10:35 in bronze batch 1344 (2018-08-06) with Spark's internal
+  `LZ4Exception: Stream is corrupted` (shuffle/spill block, not our data); nothing committed, resumable. Silver done through
+  2018-08-05. Then prod gold (catalog V0→V1 upgrade, backup first, ask learner) and Dagster `adopt`.
 - **Pace (since 2026-12-24):** learner asked to move faster. Agent drafts proposals/ADRs from choices made in
   discussion; learner reviews. Challenge scenarios are folded into the ADRs.
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
@@ -140,6 +139,23 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   file, lines tens apart (event `36497197579` 3× on lines 31066/31083/31112 of 2024-03-13-5). ~1 in 1.5M. Verified in raw.
 - **No lateness:** 0 of 21.0M rows outside their file's hour (offsets 0–3,599 s). Files are grouped by event time.
 - Bronze lacked a raw line number (→ ADR-0010).
+
+## Decisions (Module 6, ADR-0022 accepted 2026-12-27)
+
+- **Volume anomalies (warn only), option A**, from a backtest on 2015–2025 manifest line counts: baseline = same hour-of-week,
+  median of previous 4 weeks (night = 0.61× peak hour, Sunday = 0.67× Wednesday, so fixed % vs previous hour is noise).
+  Hourly <10% of usual → warn (~15/yr; finds 1-event hours in 2015, 478 vs 153,903 on 2025-10-14; 155 hours in 2025).
+  Daily outside −50%/2× → warn (~4 days/yr). Long-term check vs last year's level for slow decline (trailing baseline
+  stopped flagging the 2026 slide after 49 days). ±40% hourly would be ~300 alerts/yr; robust z |z|>4 ~520/yr.
+- **Block vs warn rule:** block when our data is wrong (reconciliation, uniqueness, null keys above a small share);
+  quarantine bad rows; warn when the source is unusual (volume, drift, freshness); missing hours report, never block.
+- **Post-publish reconciliation mismatch:** mark the hour untrusted → rebuild the day from raw once → still mismatched
+  = code bug → email, no retry loop.
+- **dbt severities:** error on keys/not-null keys/relationships (skips downstream), warn on drifting values, ranges,
+  freshness. No full WAP for gold (known compromise: a failed model is already live; rebuilt in minutes, few readers).
+- **Freshness:** live mode only; warn newest hour > 2 h, email > 6 h.
+- **Run metadata, option B:** keep per-layer records (manifest, bronze ledger, silver runs/audit) + one per-hour
+  reconciliation table joining them; row counts attached to Dagster materialisations. Lineage = Dagster graph + dbt docs.
 
 ## Decisions (Module 5, discussed 2026-12-26/27; ADR-0018…0020 Proposed)
 
@@ -446,6 +462,21 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   fail on a fresh lakehouse → CI only; **Spark progress bar in dbt's stdout made dagster-dbt drop 7 of 12
   materialisations silently**; SQLite instance can't wipe partitions → observations; manifest scan 100 s → reconcile
   is a scheduled job, not a sensor; ingest pool 2 (ADR-0003), not 4.
+
+## Build results (Module 6, 2026-12-27)
+
+- `src/gh_events/dq/` (volume rules, per-hour reconciliation, `gh-dq volume | reconcile | report`),
+  `orchestration/dq.py` (asset `dq/reconciliation_hourly`, nightly + weekly schedules, `dq_repairs` sensor), volume
+  checks on `raw_hour` / `bronze_day`, bronze quarantine-share block, rescued-field warning, silver `force` config,
+  `alerts.warn` (log only), dbt `event_type` accepted_values → warn, `orchestrate.sh <env> dq [full]`.
+- 33 new tests; full suite 159 passed. Dev lake: 240 hours ok, 0 cross-day duplicates, gold current, ~30 s.
+- Found while building: ADR-0022's first draft contradicted ADR-0020 on freshness (2 h/6 h on daily gold) and put
+  null-key quarantine in silver (bronze already does it) → corrected in the ADR. Earlier ADRs had deferred five
+  checks to "Module 6": three built here (gold hash staleness, rescued fields, cross-day ids), two placed elsewhere.
+  Day equation was skipped when unlanded hours existed (pending hours hold no rows) → fixed. Dagster: `from
+  __future__ import annotations` breaks config inference again (M5 lesson); `EventLogEntry` has no `storage_id`.
+- Backtests: long-term rule at 50% → ~2 days/yr (2021: 15, 2025: 6), enters 2026-04-30; real bronze quarantine
+  rate 0 lines in 1,364 days, so the 0.1% / ≥10-line block can't fire on healthy data.
 
 ## Break it (Module 5, 2026-12-27; run by the agent, reported as 3 Q&A)
 

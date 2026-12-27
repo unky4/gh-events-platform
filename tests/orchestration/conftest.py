@@ -46,9 +46,9 @@ def defs(settings, lake_assets):
         "spark": SparkSession(lakehouse=str(settings.root / "lakehouse"))})
 
 
-def record(storage, hour, status=Status.DONE, sha="a" * 64, **kw) -> ManifestRecord:
+def record(storage, hour, status=Status.DONE, sha="a" * 64, line_count=10, **kw) -> ManifestRecord:
     return write_record(storage, ManifestRecord(hour=hour, status=status, sha256=sha if status is Status.DONE else None,
-                                                line_count=10 if status is Status.DONE else None, **kw))
+                                                line_count=line_count if status is Status.DONE else None, **kw))
 
 
 def report(instance, key, partitions, **metadata):

@@ -31,3 +31,4 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0019](0019-orchestration-partitions-automation-backfills.md) | Orchestration graph: hourly raw, daily bronze/silver, dependency-driven automation, backfills | Accepted | 5 |
 | [0020](0020-orchestration-failure-and-alert-policy.md) | Failure policy: classify, retry transient errors, time out hangs, alert by email | Accepted | 5 |
 | [0021](0021-gold-reprocesses-changed-silver-days.md) | Gold reprocesses the silver days that changed (orchestrator-driven range) | Accepted | 5 |
+| [0022](0022-data-quality-strategy.md) | Data quality: block when our data is wrong, warn when the source is unusual; nightly per-hour reconciliation | Accepted | 6 |

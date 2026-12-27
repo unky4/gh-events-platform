@@ -80,3 +80,13 @@ def alert(root: Path | str, subject: str, body: str, smtp: Smtp | None = None) -
             f.write(f"{stamp} email NOT sent ({type(e).__name__}: {e}); the alert above is only in this log\n")
         log.error("alert email failed: %s", e)
         return False
+
+
+def warn(root: Path | str, subject: str, body: str = "") -> None:
+    """A warning (ADR-0022): the source is unusual, nothing is wrong with our data. Logged, never emailed: ~20 a
+    year by design, and an email for each would train us to ignore the emails that matter."""
+    path = Path(root) / "logs" / "alerts.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with path.open("a") as f:
+        f.write(f"{stamp} [gh-events] WARN {subject}\n" + "".join(f"    {line}\n" for line in body.splitlines()))

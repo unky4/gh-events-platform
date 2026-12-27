@@ -1,5 +1,5 @@
 import json
-from datetime import timezone
+from datetime import timedelta, timezone
 
 import pytest
 from pyspark.sql import SparkSession
@@ -217,3 +217,15 @@ def test_non_contiguous_read_fails_instead_of_writing_wrong_line_numbers():
     write._check_contiguous(ok)
     with pytest.raises(write.BatchFailed, match="not read contiguously"):
         write._check_contiguous({H: {"lines": 3, "first_pos": 10, "last_pos": 99}})
+
+
+def test_many_quarantined_lines_block_the_batch_a_few_do_not(spark, lake):
+    """ADR-0022: >0.1% of an hour quarantined (and at least 10 lines) smells like our parser, not the source."""
+    h = utc(2024, 3, 14, 5)
+    good = [event(i, h + timedelta(minutes=i)) for i in range(20)]
+    lake.land(h, good + ["not json"] * 9)
+    write.rebuild(spark, lake.bronze, [h])  # 9 bad lines: under the minimum, published and quarantined
+    lake.land(h, good + ["not json"] * 10)
+    with pytest.raises(write.BatchFailed, match="too many quarantined"):
+        write.rebuild(spark, lake.bronze, [h])
+    assert spark.table(lake.bronze.quarantine).count() == 9  # the blocked batch published nothing
