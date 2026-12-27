@@ -30,10 +30,15 @@ def fake_ingest(monkeypatch, storage):
     return state
 
 
-def run_raw(lake_assets, settings, instance):
+def run_raw_all(lake_assets, settings, instance, key=KEY):
     raw_hour = lake_assets[0]
-    ctx = dg.build_asset_context(partition_key=KEY, instance=instance)
+    ctx = dg.build_asset_context(partition_key=key, instance=instance)
     return list(raw_hour(ctx, lake=Lake(root=str(settings.root))))
+
+
+def run_raw(lake_assets, settings, instance):
+    """The outputs only (the volume check results are tested in tests/dq)."""
+    return [o for o in run_raw_all(lake_assets, settings, instance) if isinstance(o, dg.Output)]
 
 
 def test_landed_hour_materialises_with_its_status(fake_ingest, lake_assets, settings, instance):

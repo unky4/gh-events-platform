@@ -9,6 +9,7 @@ from __future__ import annotations
 import dagster as dg
 
 from gh_events.orchestration.assets import DAY_ATTEMPT_SECONDS, build_assets, partitions
+from gh_events.orchestration.dq import build_dq
 from gh_events.orchestration.gold import DBT_ATTEMPT_SECONDS, build_gold
 from gh_events.orchestration.reconcile import build_reconcile_job
 from gh_events.orchestration.resources import Lake, NoStorage, SparkSession
@@ -52,10 +53,14 @@ def build_defs(settings: Settings) -> dg.Definitions:
                                   tags=run_limit(RAW_ATTEMPT_SECONDS))
     # Backfills (ADR-0019): days through bronze and silver at lower priority than live runs, which come from the
     # automation sensors at the default priority 0; then gold once over the range.
-    jobs = [raw_job, dg.define_asset_job(
+    lakehouse_days = dg.define_asset_job(
         "lakehouse_days", selection=dg.AssetSelection.assets(bronze_day, silver_day), partitions_def=daily,
         tags={**run_limit(DAY_ATTEMPT_SECONDS), "dagster/priority": "-1"},
-        description="Backfill: orchestrate.sh <env> backfill FROM TO")]
+        description="Backfill: orchestrate.sh <env> backfill FROM TO")
+    jobs = [raw_job, lakehouse_days]
+    dq_asset, dq_job, dq_schedules, dq_repairs = build_dq(settings, daily, lakehouse_days)
+    assets.append(dq_asset)
+    jobs.append(dq_job)
     if gold is not None:
         jobs.append(dg.define_asset_job(
             "gold_job", selection=dg.AssetSelection.assets(gold_assets), tags=run_limit(DBT_ATTEMPT_SECONDS),
@@ -68,8 +73,8 @@ def build_defs(settings: Settings) -> dg.Definitions:
     return dg.Definitions(
         assets=assets,
         jobs=[*jobs, reconcile_job],
-        schedules=[reconcile_schedule],
-        sensors=[*build_sensors(settings, hourly, raw_job, lake), *automation],
+        schedules=[reconcile_schedule, *dq_schedules],
+        sensors=[*build_sensors(settings, hourly, raw_job, lake), *automation, dq_repairs],
         resources=resources,
     )
 

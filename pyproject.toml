@@ -23,6 +23,7 @@ gh-ingest = "gh_events.ingest.cli:main"
 gh-bronze = "gh_events.bronze.cli:main"
 gh-silver = "gh_events.silver.cli:main"
 gh-pipeline = "gh_events.pipeline:main"
+gh-dq = "gh_events.dq.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]

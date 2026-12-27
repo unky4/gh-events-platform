@@ -78,6 +78,22 @@ def _check_contiguous(counts: dict) -> None:
                               f"can't be derived (ADR-0010); this needs a code fix, not a re-run")
 
 
+# ADR-0022: more than this share of an hour's lines quarantined (and at least QUARANTINE_MIN of them) means our
+# parser is wrong, not the source: block the batch instead of publishing a mostly-quarantined hour. Measured before
+# setting it: 0 quarantined lines in every batch of 2015-01 → 2018-08.
+QUARANTINE_MAX_SHARE = 0.001
+QUARANTINE_MIN = 10
+
+
+def _check_quarantine_share(counts: dict) -> None:
+    bad = [(h, c["quarantined"], c["lines"]) for h, c in sorted(counts.items())
+           if c["quarantined"] >= QUARANTINE_MIN and c["quarantined"] > QUARANTINE_MAX_SHARE * c["lines"]]
+    if bad:
+        detail = ", ".join(f"{h:%Y-%m-%dT%H} {q}/{n}" for h, q, n in bad)
+        raise BatchFailed(f"too many quarantined lines ({detail}; limit {QUARANTINE_MAX_SHARE:.1%}): probably a "
+                          f"parsing bug; nothing published. Check a few of the raw lines against bronze/parse.py")
+
+
 WRITE_BRANCH = "bronze_write"
 
 
@@ -114,21 +130,35 @@ def _replace_hours(new_rows: DataFrame, table: str, hours: list[datetime]) -> No
     session.sql(f"ALTER TABLE {table} DROP BRANCH {WRITE_BRANCH}")
 
 
-def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_id: int | str | None = None) -> dict:
-    """Write one batch of raw lines (columns ``value``, ``_source_file``). Returns per-batch counts."""
-    # Cached on local disk (spark.local.dir), not in the JVM heap: a day's parse is several GB, and
-    # in memory it competed with the write tasks and ran the driver out of heap (Break it, exp. 3).
-    parsed = parse_lines(lines).persist(StorageLevel.DISK_ONLY)
+def _hour_counts(parsed: DataFrame) -> dict:
+    """Per source hour: lines, quarantined, rescued, read-position range. The first action on the batch, so an
+    unreadable raw file (truncated or damaged gzip at rest) fails here: say so instead of Spark's generic error."""
     try:
-        counts = {r["_source_hour"]: r for r in parsed.groupBy("_source_hour").agg(
+        return {r["_source_hour"]: r for r in parsed.groupBy("_source_hour").agg(
             F.count("*").alias("lines"),
             F.count("reason").alias("quarantined"),
             F.count(F.when(F.col("reason").isNull(), F.col("_rescued"))).alias("rescued"),
             F.min("_read_pos").alias("first_pos"),
             F.max("_read_pos").alias("last_pos"),
         ).collect()}
+    except Exception as e:  # noqa: BLE001 - re-raised as BatchFailed or unchanged
+        text = str(e)
+        if "FAILED_READ_FILE" in text or "EOFException" in text or "ZipException" in text:
+            path = text.split("reading file ", 1)[-1].split(" ", 1)[0].rstrip(".") if "reading file " in text else "?"
+            raise BatchFailed(f"unreadable raw file {path} (truncated or damaged on disk); nothing published. "
+                              f"Run `gh-ingest scrub` on that hour, then `gh-ingest quarantine` to re-download it") from None
+        raise
+
+
+def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_id: int | str | None = None) -> dict:
+    """Write one batch of raw lines (columns ``value``, ``_source_file``). Returns per-batch counts."""
+    # Cached on local disk (spark.local.dir), not in the JVM heap: a day's parse is several GB, and
+    # in memory it competed with the write tasks and ran the driver out of heap (Break it, exp. 3).
+    parsed = parse_lines(lines).persist(StorageLevel.DISK_ONLY)
+    try:
+        counts = _hour_counts(parsed)
         if not counts:
-            return {"hours": 0, "rows": 0, "quarantined": 0, "source_hours": []}
+            return {"hours": 0, "rows": 0, "quarantined": 0, "rescued": 0, "source_hours": []}
         hours = sorted(counts)
         facts = _manifest_facts(spark, bronze, hours)
         for f in facts.collect():
@@ -137,6 +167,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
                 raise BatchFailed(f"{f['_source_hour']:%Y-%m-%dT%H}: read {got} lines, raw manifest says "
                                   f"{f['expected_lines']}; run `gh-ingest scrub` on that hour")
         _check_contiguous(counts)
+        _check_quarantine_share(counts)
         first_pos = spark.createDataFrame([(h, counts[h]["first_pos"]) for h in hours],
                                           "_source_hour timestamp, _first_pos bigint")
 
@@ -157,7 +188,7 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
             if c["rescued"]:
                 log.warning("bronze: %s: %d row(s) with rescued (unknown) fields", f"{hour:%Y-%m-%dT%H}", c["rescued"])
         result = {"hours": len(hours), "rows": sum(c["lines"] for c in counts.values()) - total_q,
-                  "quarantined": total_q, "source_hours": hours}
+                  "quarantined": total_q, "rescued": sum(c["rescued"] for c in counts.values()), "source_hours": hours}
         log.info("batch %s: %d hour(s) %s → %s, %d rows, %d quarantined", batch_id, result["hours"],
                  f"{hours[0]:%Y-%m-%dT%H}", f"{hours[-1]:%Y-%m-%dT%H}", result["rows"], total_q)
         return result
@@ -213,7 +244,7 @@ def rebuild(spark: SparkSession, bronze: Bronze, hours: list[datetime]) -> dict:
     for h in hours:
         if storage.exists(keys.raw_key(h)):
             by_day.setdefault(h.date(), []).append(str(storage.path(keys.raw_key(h))))
-    total = {"hours": 0, "rows": 0, "quarantined": 0}
+    total = {"hours": 0, "rows": 0, "quarantined": 0, "rescued": 0}
     for i, (day, paths) in enumerate(sorted(by_day.items()), 1):
         r = process_batch(spark, bronze, _with_source(spark.read.format("text").load(paths)), batch_id=f"rebuild {day} [{i}/{len(by_day)}]")
         for k in total:

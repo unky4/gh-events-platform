@@ -14,4 +14,5 @@ models:
     data_tests: [{unique_combination: {arguments: {columns: [day, event_type]}}}]
     columns:
       - name: event_type
-        data_tests: [{accepted_values: {arguments: {values: "{{ var('event_types') }}"}}}]
+        # warn, not error (ADR-0022): a new event type is the source drifting, not our bug; silver flags it too
+        data_tests: [{accepted_values: {arguments: {values: "{{ var('event_types') }}"}, config: {severity: warn}}}]

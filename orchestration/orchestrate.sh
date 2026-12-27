@@ -5,12 +5,13 @@
 #   orchestration/orchestrate.sh prod adopt        # one-off: record the lake's existing state in Dagster (no re-run)
 #   orchestration/orchestrate.sh prod backfill 2017-03-01 2017-03-07   # rebuild days: bronze + silver, queued
 #   orchestration/orchestrate.sh prod gold 2017-03-01 2017-03-07       # then dbt once over that range (ADR-0017)
-# backfill and gold queue runs in the running orchestrator (start it with `dev` first); they don't run here.
+#   orchestration/orchestrate.sh prod dq [full]    # reconciliation now: changed + unsettled days, or every hour (ADR-0022)
+# backfill, gold and dq queue runs in the running orchestrator (start it with `dev` first); they don't run here.
 # Runs while the PC is on; after a gap, the raw sensor catches up from the manifest (no replay of missed ticks).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(dirname "$here")"
-env="${1:?usage: orchestrate.sh dev|prod [adopt | backfill FROM TO | gold FROM TO]}"; action="${2:-dev}"
+env="${1:?usage: orchestrate.sh dev|prod [adopt | backfill FROM TO | gold FROM TO | dq [full]]}"; action="${2:-dev}"
 
 if [[ -f "$repo/.env" ]]; then set -a; source "$repo/.env"; set +a; fi   # SMTP settings for alerts (git-ignored)
 case "$env" in
@@ -40,5 +41,8 @@ case "$action" in
               --from "${3:?FROM day}" --to "${4:?TO day}" --noprompt ;;
   gold)  exec "$bin/dagster" job launch -m gh_events.orchestration.definitions -j gold_job --config-json \
               "{\"ops\": {\"gold\": {\"config\": {\"start_day\": \"${3:?FROM day}\", \"end_day\": \"${4:?TO day}\"}}}}" ;;
+  dq)    full=$([[ "${3:-}" == full ]] && echo true || echo false)
+         exec "$bin/dagster" job launch -m gh_events.orchestration.definitions -j dq_job --config-json \
+              "{\"ops\": {\"dq__reconciliation_hourly\": {\"config\": {\"full\": $full}}}}" ;;
   *) echo "unknown action: $action" >&2; exit 2 ;;
 esac
