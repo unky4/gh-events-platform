@@ -1,0 +1,5 @@
+# Run config for the one-off adopt (orchestrate.sh <env> adopt): reconcile with a full bronze scan.
+ops:
+  reconcile_lake:
+    config:
+      full: true

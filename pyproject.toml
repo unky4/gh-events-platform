@@ -13,6 +13,10 @@ dependencies = [
 dev = ["pytest>=8"]
 # ADR-0015: gold is a dbt project (dbt/), run on Spark in session mode. dbt v1: v2's Spark adapter is a preview.
 gold = ["dbt-core==1.12.8", "dbt-spark[session]==1.11.1"]
+# ADR-0018: Dagster OSS, run locally. protobuf < 7 because dbt-core requires it; grpcio-health-checking >= 1.76
+# needs protobuf 7, so it is held back with it.
+orchestration = ["dagster==1.13.35", "dagster-webserver==1.13.35", "dagster-dbt==0.29.35",
+                 "protobuf>=6,<7", "grpcio-health-checking<1.76"]
 
 [project.scripts]
 gh-ingest = "gh_events.ingest.cli:main"

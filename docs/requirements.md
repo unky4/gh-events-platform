@@ -74,7 +74,9 @@ total-volume check alone misses the Mar–Aug 2026 break, when pushes stayed nor
 - **Cloud:** ≤ **$10/month**, hard ceiling. A budget alert is in place before the first resource is
   created. **Hard caps enforce the limit:** BigQuery maximum bytes billed. Alerts only notify.
 - **Local:** ~10 TB HDD for raw history (full 2015–2026 ≈ 4.8 TB compressed) and the historical backfill. ~1.3 TB SSD for working data.
-- **No always-on servers.** Cloud work runs as scheduled serverless jobs.
+- **No always-on local machine.** The learner's PC is not turned into a 24/7 server: local runs happen while it is
+  on, and the pipeline catches up from its state after the PC was off. *(Clarified 2026-12-27: this constraint was
+  always about the local machine. An always-on cloud service is acceptable if it stays within the cloud budget.)*
 
 ## Out of scope
 

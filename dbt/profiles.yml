@@ -28,4 +28,7 @@ gh_gold:
         spark.local.dir: "{{ env_var('GH_SPARK_TMP') }}"
         spark.sql.shuffle.partitions: "48"
         spark.ui.enabled: "false"
+        # No progress bar: it is printed into dbt's stdout, in front of dbt's JSON event lines, and dagster-dbt
+        # then can't parse those lines and silently drops the models' materialisations (found in Module 5).
+        spark.ui.showConsoleProgress: "false"
     prod: *spark

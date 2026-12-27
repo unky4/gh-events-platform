@@ -21,8 +21,12 @@ SQLITE_JDBC = "org.xerial:sqlite-jdbc:3.49.1.0"
 
 def build_session(lakehouse: Path, master: str = "local[*]", driver_memory: str = "16g",
                   shuffle_partitions: int | None = None, app: str = "gh-bronze",
-                  local_dir: Path | None = None) -> SparkSession:
-    """``local_dir``: Spark's scratch space for shuffle and spill (default /tmp). A day needs several GB."""
+                  local_dir: Path | None = None, catalog_v1: bool = False) -> SparkSession:
+    """``local_dir``: Spark's scratch space for shuffle and spill (default /tmp). A day needs several GB.
+
+    ``catalog_v1``: use (and if needed migrate to) the JDBC catalog's V1 schema, which supports views. dbt's gold
+    views need it (ADR-0015), so the orchestrator, which runs dbt too, asks for it. Migrating is one-way: back up
+    an existing catalog.db first."""
     # PySpark converts timestamps to Python datetimes in the *process* time zone, not the session's.
     # Pin Python and the JVM to UTC so hours collected from Spark are UTC hours (else CET is off by one).
     os.environ["TZ"] = "UTC"
@@ -47,6 +51,8 @@ def build_session(lakehouse: Path, master: str = "local[*]", driver_memory: str 
         .config("spark.ui.enabled", "false")
         .config("spark.ui.showConsoleProgress", "false")
     )
+    if catalog_v1:
+        builder = builder.config(f"spark.sql.catalog.{CATALOG}.jdbc.schema-version", "V1")
     if local_dir:
         local_dir.mkdir(parents=True, exist_ok=True)
         builder = builder.config("spark.local.dir", str(local_dir))

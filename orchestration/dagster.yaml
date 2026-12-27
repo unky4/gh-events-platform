@@ -1,0 +1,19 @@
+# Dagster instance config (ADR-0018…0020). orchestrate.sh copies it into DAGSTER_HOME (data/dagster_home/<env>/).
+# Instance storage defaults to SQLite files under DAGSTER_HOME, on the SSD, never the OS disk.
+
+concurrency:
+  runs:
+    max_concurrent_runs: 6        # raw downloads (ingest pool: 2, ADR-0003) + one Spark run (spark pool: 1) + slack
+  pools:
+    granularity: run              # a run waits in the queue until its pool has a slot: no idle Spark JVMs waiting
+    default_limit: 1              # spark = 1 (SQLite catalog, 16 GB driver, one HDD); ingest is set to 2 by orchestrate.sh (ADR-0003)
+
+run_monitoring:
+  enabled: true                   # enforces dagster/max_runtime (run-level safety net behind the per-attempt timeouts)
+  poll_interval_seconds: 60
+
+run_retries:
+  enabled: false                  # retries happen per step (RetryPolicy, ADR-0020), not by re-launching whole runs
+
+telemetry:
+  enabled: false
