@@ -1,8 +1,8 @@
 """Gold: every dbt model is an asset (dagster-dbt), unpartitioned, run after silver changes (ADR-0019).
 
-The dbt sources ``silver.<table>`` are the ``silver_day`` step's table assets, so lineage runs raw hour → mart. dbt's own
-2-day lookback (ADR-0017) decides which days a routine run reprocesses; a backfill passes ``start_day``/``end_day``
-as run config. dbt runs as a subprocess with its own Spark session, inside the ``spark`` pool, so it never overlaps
+The dbt sources ``silver.<table>`` are the ``silver_day`` step's table assets, so lineage runs raw hour → mart. Which
+days a run reprocesses (ADR-0021): the silver days that changed since gold last ran, as read from Dagster's event log;
+dbt's own 2-day lookback (ADR-0017) only when none did; a backfill passes ``start_day``/``end_day`` as run config. dbt runs as a subprocess with its own Spark session, inside the ``spark`` pool, so it never overlaps
 bronze or silver.
 """
 
@@ -10,14 +10,14 @@ bronze or silver.
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 import dagster as dg
 from dagster_dbt import DagsterDbtTranslator, DbtCliResource, DbtProject, dbt_assets
 
-from gh_events.orchestration.assets import RETRY, SILVER_TABLES
+from gh_events.orchestration.assets import RETRY, SILVER, SILVER_TABLES
 from gh_events.orchestration.resources import attempt_timeout
 from gh_events.orchestration.settings import DBT_DIR, Settings
 
@@ -52,6 +52,37 @@ class GoldConfig(dg.Config):
     full_refresh: bool = False
 
 
+def _latest_storage_id(instance: dg.DagsterInstance, key: dg.AssetKey) -> int | None:
+    records = instance.fetch_materializations(key, limit=1).records
+    return records[0].storage_id if records else None
+
+
+def changed_silver_days(instance: dg.DagsterInstance, gold_keys: Iterable[dg.AssetKey]) -> tuple[str, str] | None:
+    """The silver days that changed since the selected gold models last materialised, as one inclusive range (ADR-0021).
+
+    "Since" is the oldest of the selected models' latest materialisations, so a model that failed last time gets the
+    changes it missed. Models never built are left out: their first build is a full build anyway. A silver day
+    counts as changed unless its step said ``outcome=unchanged`` (an adopted day has no outcome: it counts).
+    Relies on the ``spark`` pool: silver never materialises while a gold run is reading it.
+    """
+    built = [sid for sid in (_latest_storage_id(instance, k) for k in gold_keys) if sid is not None]
+    if not built:
+        return None
+    days, cursor = set(), None
+    while True:
+        page = instance.fetch_materializations(dg.AssetRecordsFilter(asset_key=SILVER, after_storage_id=min(built)),
+                                               limit=1000, cursor=cursor, ascending=True)
+        for r in page.records:
+            mat = r.asset_materialization
+            outcome = mat.metadata.get("outcome")
+            if mat.partition and getattr(outcome, "value", outcome) != "unchanged":
+                days.add(mat.partition)
+        if not page.has_more:
+            break
+        cursor = page.cursor
+    return (min(days), max(days)) if days else None
+
+
 def dbt_env(settings: Settings) -> None:
     """What profiles.yml reads: the lakehouse to write gold into and Spark's scratch space (never /tmp)."""
     os.environ["GH_DBT_LAKEHOUSE"] = str(settings.root / "lakehouse")
@@ -72,8 +103,14 @@ def build_gold(settings: Settings) -> tuple[dg.AssetsDefinition, DbtCliResource]
                 exclude="resource_type:unit_test", pool="spark", retry_policy=RETRY)
     def gold(context: dg.AssetExecutionContext, dbt: DbtCliResource, config: GoldConfig):
         args = ["build"]
-        if config.start_day or config.end_day:
-            args += ["--vars", json.dumps({"start_day": config.start_day, "end_day": config.end_day})]
+        start, end = config.start_day, config.end_day
+        if not (start or end) and not config.full_refresh:
+            changed = changed_silver_days(context.instance, context.selected_asset_keys)
+            if changed:
+                start, end = changed
+                context.log.info(f"silver changed on {start} … {end} since gold last ran: dbt reprocesses that range")
+        if start or end:
+            args += ["--vars", json.dumps({"start_day": start, "end_day": end or start})]
         if config.full_refresh:
             args.append("--full-refresh")
         invocation = dbt.cli(args, context=context)

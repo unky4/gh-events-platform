@@ -4,8 +4,8 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 5 — Orchestration. Branch `m5-orchestration`. **Phase: Build done (2026-12-27); next Break it.**
-  ADR-0018…0020 accepted. Dagster package built and run end to end on a dev lake (`data/dev-orch`, 2015-01-01…03).
+- **Module:** 5 — Orchestration. Branch `m5-orchestration`. **Phase: Reflect done (2026-12-27). Module 5 complete pending commit/merge; prod adoption after `gh-pipeline` finishes.**
+  ADR-0018…0020 accepted, ADR-0021 (gold reprocesses changed silver days) accepted. Dev lake `data/dev-orch`, 2015-01-01…10.
 - **Last session:** 2026-12-27
 - **Next step:** Break it (hour 07 fails permanently; backfill a week with the queue), then Reflect. Prod adoption
   after the pipeline run ends + catalog V1 backup (ask learner).
@@ -447,7 +447,27 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   materialisations silently**; SQLite instance can't wipe partitions → observations; manifest scan 100 s → reconcile
   is a scheduled job, not a sensor; ingest pool 2 (ADR-0003), not 4.
 
-## Break it (Module 4, 2026-12-26; run by the agent, reported as 3 Q&A)
+## Break it (Module 5, 2026-12-27; run by the agent, reported as 3 Q&A)
+
+Dev lake extended to 2015-01-01…07; a corrupt file planted at 2015-01-04T07 before the sensor reached it.
+- **Hour 07 fails permanently:** one run, no retries, alert in `logs/alerts.log` within seconds (error + fix command).
+  Never re-requested (corrupt = needs a human). Bronze 04 not built; silver 04 and 05 blocked (both read bronze 04);
+  silver 06/07 built. No partial day. Fix = `gh-ingest quarantine` → sensor re-downloaded at the next tick (4 min) →
+  bronze 04 → silver 03 (re-check, unchanged), 04, 05 → gold. No manual step in Dagster.
+- **Backfill a week (CLI, through the queue):** 15 Spark runs, zero overlap; automation re-checks (priority 0) went
+  before remaining backfill days (priority −1); every silver re-check `unchanged`; silver byte-identical.
+- **Finding: gold had silently skipped 01-04 and 01-05.** Those days were built after 01-06/07 (they were blocked),
+  and gold's 2-day lookback is anchored on gold's newest day, so they fell outside it. The dbt silver↔gold
+  reconciliation test checks only the window, so it passed. The explicit gold range run fixed it (727,227 rows vs
+  502,308 = exactly days 04+05 missing). ADR-0017's "forgotten backfill" risk, but triggered by a normal recovery.
+  **Fixed (learner chose option A → ADR-0021):** the gold step reads the silver days that changed since gold last ran
+  from Dagster's event log and passes their span to dbt; the reconciliation test checks that range. Re-run of the same
+  failure (corrupt 2015-01-08T05, silver 01-10 built first): gold ran on 01-10, then by itself on 01-08…01-09; all 10
+  days reconcile silver = gold. 4 new unit tests (22 orchestration tests pass).
+- **Raw throughput:** one Dagster run per hour ≈ 5 hours/min (process start per run): fine live and for catch-up,
+  not for history (CLI).
+
+ 2026-12-26; run by the agent, reported as 3 Q&A)
 
 Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 131839854, copied to `breakit_silver`
 (95,606 events, 9,540 repos), gold written to `breakit_gold` via `GH_DBT_SCHEMA` / `GH_DBT_SILVER_SCHEMA`. 57/57 pass.
@@ -494,6 +514,29 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 - Proposed dedup order "by raw line number" → right idea, but bronze had no such column (→ ADR-0010). Check the data exists.
 - Tutor: overstated "dbt does MERGE" → dbt's default is view/table; merge is only the default *incremental* strategy on most warehouses.
 - Tutor: M0 "no duplicate ids" held for 5 quiet hours only; 4 full days showed real source duplicates.
+
+## Mistakes and lessons (Module 5)
+
+- Assumed managed Dagster was ~$10/month → hosted orchestrators charge per run/asset (Dagster+ ≈ $70/mo for us,
+  MWAA ≈ $350); "free" open source still costs a server or your time.
+- Didn't know Docker vs Docker Compose, or why a webhook → explained; chose email (no webhook needed).
+- Tutor: gold's lookback was anchored on its newest day; out-of-order recovery left days 04/05 out, and the
+  reconciliation test used the same window, so it passed → ADR-0021. A test that shares the logic's window shares its
+  blind spot.
+- Tutor: Spark's progress bar in dbt stdout silently dropped 7 of 12 materialisations; adopted hours with no bronze
+  day never triggered; seeds never selected. All caught on the dev e2e run, not by unit tests.
+
+## Reflection (Module 5)
+
+1. **Surprise:** the cost of managed orchestration.
+2. **100x:** learner: managed Dagster. Added: Dagster+ bills per materialisation, so at 100x Hybrid/self-hosted on
+   Kubernetes can win; Postgres instead of SQLite; batch raw hours per run (5 h/min process overhead); cluster Spark
+   (EMR Serverless/Databricks) instead of pool=1 on one PC; dbt microbatch or day-partitioned gold instead of one
+   range; Slack/PagerDuty + per-asset freshness SLAs; a code location per team + branch deployments.
+3. **Interview:** learner asked for an example. Given: asset-based Dagster (hourly raw, daily bronze/silver, dbt
+   gold after silver); our state stays the truth, Dagster adopts it; transient vs permanent failures with email; the
+   planted-corruption test found gold silently skipping late days, fixed by passing the changed silver range; lesson:
+   a test that checks the same window as the logic can't catch its blind spot.
 
 ## Reflection (Module 4)
 
@@ -567,3 +610,4 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 | 2026-12-24 | 3 | Explore → Decide | Branch `m3-silver`. Seven topics with measurements: silver's purpose, table shape (1,033 payload paths), era drift over 8 sample hours (breaking changes Apr–Oct 2025; late-2025 merges missing = coverage), dedup (14 real source duplicates in 21M), no lateness (0 of 21M), engine, drift detection. Learner asked for a faster pace: agent drafted ADR-0010…0014 with Challenge folded in (incl. no cross-table atomicity → `_bronze_input_hash`); learner accepted all. Build: `_source_line` in bronze; silver package + `gh-silver`; 103 tests; 340 → 217 s/day after profiling, byte-identical; era check on 9 days (0 drift except 5 empty payloads; merge gap confirmed on a full day). Break it run by the agent (contract missing PR v2; kill -9 mid-publish). Reflect. **Module 3 complete.** |
 | 2026-12-25 | 3 | (post-module) | Backfill finished (54,529 done, 257 missing at source, 1 failed: empty gzip 2016-01-28T01). Added silver maintenance, metadata-file cleanup, and `gh-pipeline run`: silver follows bronze day by day in one process. Full build started 05:45 UTC (log `logs/pipeline-20261225-0545.log` on the HDD); first silver day after 16 min. |
 | 2026-12-26 | 4 | Explore → Build | Branch `m4-modelling`. Learner asked for compact replies, fewer questions, unchanged curriculum. Seven topics (grain, fact types, renames measured on 2015: 436k renamed repos / 765k reused names, dbt, incremental, tests, marts). Chose dbt-spark (simplicity over start-up cost), 2-day lookback + backfills, fct_events view, bot = suffix or type Bot, SCD2 + current name (agent recommendation). Feasibility check passed (catalog V1 needed for views). ADR-0015…0017 accepted. Built 25 models, 31 tests on dev; idempotent re-run; Q1–Q3 answerable. Committed. Break it on a 3-day fixture (rename, late events, broken relationship); dev-refresh fixed; static dbt docs for lineage. Reflect. **Module 4 complete** (prod gold carried over). |
+| 2026-12-27 | 5 | Explore → Reflect | Branch `m5-orchestration`. Eight topics; chose asset-based Dagster, dependency-driven bronze/silver + lookback gold, adopt existing state, email alerts, native (no Docker); clarified "no always-on" = local PC only. ADR-0018…0020 accepted, built `gh_events.orchestration` (sensor, automation, reconcile/adopt, pools, retries, timeouts, alerts), e2e on dev. Break it: corrupt hour → blocked day, alert, auto-recovery; week backfill serial + unchanged silver; found gold skipping late days → ADR-0021 (changed silver range), verified. Reflect. **Module 5 complete.** |

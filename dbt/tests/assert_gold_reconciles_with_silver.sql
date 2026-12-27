@@ -1,12 +1,16 @@
 -- depends_on: {{ ref('fct_repo_daily_activity') }}
 {#
   Reconciliation (ADR-0017): events per day must agree between silver, int_event_type_daily and
-  fct_repo_daily_activity (which leaves out events without a repo). Checks the latest lookback window, or every gold day with --vars '{full_tests: true}'.
+  fct_repo_daily_activity (which leaves out events without a repo). Checks the run's range (start_day/end_day, ADR-0021) or else the latest lookback window, or every gold day with
+  --vars '{full_tests: true}'.
   The silver side is read with a literal day range so Iceberg prunes partitions.
 #}
 {% set bounds_sql %}
   select min(day), max(day) from {{ ref('int_event_type_daily') }}
-  {% if not var('full_tests', false) %}
+  {% if var('full_tests', false) %}
+  {% elif var('start_day') is not none %}
+  where day between date'{{ var("start_day") }}' and date'{{ var("end_day", var("start_day")) }}'
+  {% else %}
   where day >= (select date_sub(max(day), {{ var('lookback_days') - 1 }}) from {{ ref('int_event_type_daily') }})
   {% endif %}
 {% endset %}

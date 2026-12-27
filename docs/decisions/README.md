@@ -26,7 +26,8 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0014](0014-silver-on-pyspark.md) | Silver is built with PySpark | Accepted | 3 |
 | [0015](0015-gold-on-dbt-spark.md) | Gold is built with dbt on Spark (session mode), into the same Iceberg catalog | Accepted | 4 |
 | [0016](0016-gold-model-grain-and-dimensions.md) | Gold model: grain of every table, SCD2 dimensions, metric definitions for Q1–Q3 | Accepted | 4 |
-| [0017](0017-gold-incremental-strategy-and-tests.md) | Gold incremental strategy (2-day lookback + explicit backfills) and dbt tests | Accepted | 4 |
+| [0017](0017-gold-incremental-strategy-and-tests.md) | Gold incremental strategy (2-day lookback + explicit backfills) and dbt tests | Accepted (change detection under Dagster: 0021) | 4 |
 | [0018](0018-orchestration-with-dagster.md) | Orchestration with Dagster (OSS, native, local); our own state stays the source of truth | Accepted | 5 |
 | [0019](0019-orchestration-partitions-automation-backfills.md) | Orchestration graph: hourly raw, daily bronze/silver, dependency-driven automation, backfills | Accepted | 5 |
 | [0020](0020-orchestration-failure-and-alert-policy.md) | Failure policy: classify, retry transient errors, time out hangs, alert by email | Accepted | 5 |
+| [0021](0021-gold-reprocesses-changed-silver-days.md) | Gold reprocesses the silver days that changed (orchestrator-driven range) | Accepted | 5 |

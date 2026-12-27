@@ -1,6 +1,6 @@
 # 0017. Gold incremental strategy (2-day lookback + explicit backfills) and dbt tests
 
-- **Status:** Accepted
+- **Status:** Accepted. "Finding what changed" for Dagster runs superseded by [0021](0021-gold-reprocesses-changed-silver-days.md)
 - **Date:** 2026-12-26
 - **Module:** 4
 
