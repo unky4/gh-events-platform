@@ -169,3 +169,10 @@ committed), the fast-forward fails and the batch is retried by the next run: abo
   is published and a re-run succeeds (tested). It surfaces as `BatchFailed` with that advice. It fails even when the two
   commits touch different days; acceptable while maintenance and ingestion rarely overlap. Revisit if they do: retry the
   batch automatically, or schedule maintenance between runs.
+
+## Note (2026-12-27, Module 5)
+
+Under the orchestrator, new raw files are no longer discovered with the streaming checkpoint: each `bronze_day`
+partition processes its own 24 hours explicitly (`write.rebuild`), because the orchestrator's partitions already say
+which files are new (ADR-0019). `gh-bronze build` keeps the checkpoint path for manual runs.
+

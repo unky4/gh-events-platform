@@ -18,7 +18,7 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0006](0006-bronze-file-format-table-format-and-catalog.md) | Bronze storage: Parquet, Apache Iceberg, SQLite catalog locally | Accepted (writer superseded by 0009) | 2 |
 | [0007](0007-bronze-partitioning-file-sizing-and-compaction.md) | Bronze partitioning, file sizing and table maintenance | Accepted (impl. notes superseded by 0009) | 2 |
 | [0008](0008-bronze-schema-and-raw-to-bronze-reconciliation.md) | Bronze schema, schema drift and raw→bronze reconciliation | Accepted (ledger superseded by 0009; amended by 0010) | 2 |
-| [0009](0009-bronze-on-pyspark.md) | Bronze is written with PySpark; new raw files found with streaming checkpoints | Accepted | 2 |
+| [0009](0009-bronze-on-pyspark.md) | Bronze is written with PySpark; new raw files found with streaming checkpoints | Accepted (file discovery under Dagster: 0019) | 2 |
 | [0010](0010-bronze-source-line-number.md) | Bronze records the raw line number of every row | Accepted | 3 |
 | [0011](0011-silver-schema.md) | Silver schema: a common events table plus per-type tables | Accepted | 3 |
 | [0012](0012-silver-schema-drift-policy.md) | Silver schema-drift policy: versioned mappings, contract + baseline, tiered audit | Accepted | 3 |
@@ -27,3 +27,6 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0015](0015-gold-on-dbt-spark.md) | Gold is built with dbt on Spark (session mode), into the same Iceberg catalog | Accepted | 4 |
 | [0016](0016-gold-model-grain-and-dimensions.md) | Gold model: grain of every table, SCD2 dimensions, metric definitions for Q1–Q3 | Accepted | 4 |
 | [0017](0017-gold-incremental-strategy-and-tests.md) | Gold incremental strategy (2-day lookback + explicit backfills) and dbt tests | Accepted | 4 |
+| [0018](0018-orchestration-with-dagster.md) | Orchestration with Dagster (OSS, native, local); our own state stays the source of truth | Accepted | 5 |
+| [0019](0019-orchestration-partitions-automation-backfills.md) | Orchestration graph: hourly raw, daily bronze/silver, dependency-driven automation, backfills | Accepted | 5 |
+| [0020](0020-orchestration-failure-and-alert-policy.md) | Failure policy: classify, retry transient errors, time out hangs, alert by email | Accepted | 5 |

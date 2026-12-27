@@ -23,7 +23,7 @@ samples from 2015–2026 gave these constraints:
   - **Oct 2026 →:** pushes gone, ~3–9k events/hour instead of >150k
 - **Publishing:** one file per hour, published at ~H+1:05 UTC.
 - **Resources:** cloud ≤ $10/month (GCS Standard ~$0.02/GB-month, BigQuery ~$6.25/TiB scanned;
-  third-party 2026 prices, verify before use). ~10 TB local HDD. No always-on server.
+  third-party 2026 prices, verify before use). ~10 TB local HDD. No always-on local machine (see clarification below).
 
 ## Options considered
 
@@ -85,3 +85,12 @@ the live hourly pipeline. The cloud side is aimed to be under \$10 a month. Prof
 in stages during 2026. So I separated the ingestion and trusted analysis windows enforced by data quality checks.
 Metrics are monthly, meaning that daily updates would have been enough, but I chose hourly because it matches the
 source's one-file-per-hour layout and catches breakage within an hour.
+
+## Clarification (2026-12-27, Module 5)
+
+"No always-on server" means **the learner's PC is not made into a 24/7 machine**. It never meant "no always-on cloud
+service". An always-on cloud component (e.g. an orchestrator's scheduler) is acceptable **if it fits the $10/month
+budget**. No decision in this ADR changes. ADR-0003, -0006 and -0015 cite this constraint. Their choices still hold for
+the local side (nothing there assumes the PC stays on). Their cloud-side reasoning is revisited in Module 7 with
+this reading.
+

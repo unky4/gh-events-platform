@@ -4,12 +4,14 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 4 — Data modelling and dbt. Branch `m4-modelling`. **Phase: complete (2026-12-26).** Next: Module 5 (Orchestration).
-  ADR-0015…0017 accepted. dbt project in `dbt/`, built and tested on the **dev** catalog copy (`data/dev-lakehouse`).
-- **Last session:** 2026-12-26
-- **Next step:** merge `m4-modelling`, start Module 5. **Carry-over — prod gold not built yet:** needs the real
-  catalog's V0→V1 upgrade (backup first, ask learner) and the full pipeline run to finish (was at 2017-01-15 on
-  2026-12-26 09:00; log `logs/pipeline-20261225-0545.log` on the HDD).
+- **Module:** 5 — Orchestration. Branch `m5-orchestration`. **Phase: Build done (2026-12-27); next Break it.**
+  ADR-0018…0020 accepted. Dagster package built and run end to end on a dev lake (`data/dev-orch`, 2015-01-01…03).
+- **Last session:** 2026-12-27
+- **Next step:** Break it (hour 07 fails permanently; backfill a week with the queue), then Reflect. Prod adoption
+  after the pipeline run ends + catalog V1 backup (ask learner).
+  **Carry-over — prod gold not built yet:** needs the real catalog's V0→V1 upgrade (backup first, ask learner) and
+  the full pipeline run to finish (was at 2017-07-12 on 2026-12-26 16:19; log `logs/pipeline-20261225-0545.log`
+  on the HDD). Prod Dagster adoption (`adopt` job) comes after both.
 - **Pace (since 2026-12-24):** learner asked to move faster. Agent drafts proposals/ADRs from choices made in
   discussion; learner reviews. Challenge scenarios are folded into the ADRs.
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
@@ -138,6 +140,16 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   file, lines tens apart (event `36497197579` 3× on lines 31066/31083/31112 of 2024-03-13-5). ~1 in 1.5M. Verified in raw.
 - **No lateness:** 0 of 21.0M rows outside their file's hour (offsets 0–3,599 s). Files are grouped by event time.
 - Bronze lacked a raw line number (→ ADR-0010).
+
+## Decisions (Module 5, discussed 2026-12-26/27; ADR-0018…0020 Proposed)
+
+- Asset-based orchestration. **Dagster OSS**, native (`dagster dev`), not Docker for now; SQLite instance storage on SSD.
+- Our state (manifest, Iceberg, silver run log) stays the truth; orchestrator = run history. Adopt existing partitions
+  with runless materialisations — **no 5-day re-run** (learner's constraint).
+- Hourly `raw_hour` (terminal = landed or missing), daily bronze/silver dependency-driven (all 24 hours terminal),
+  gold = unpartitioned dbt assets using the lookback. State-driven raw sensor, no clock schedules (PC not 24/7).
+- Pools: spark=1, ingest=4. Retries 3× exp backoff for transient only; timeouts; **email alerts** (SMTP via .env) + freshness checks.
+- "No always-on server" clarified: about the local PC only (requirements.md, ADR-0001 clarification).
 
 ## Decisions (Module 4, in discussion 2026-12-26; ADRs not yet written)
 
@@ -304,11 +316,11 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Cause of the 2026 degradation (GitHub feed vs GH Archive collector), still unconfirmed.
 - Which healthy month goes to the cloud (Jan vs Feb 2026)?
 - Are there more multi-hour gaps like 2020-06-10 12–21? The first full backfill's `gh-ingest status` will list them.
-- Orchestrator run state vs our manifest (Module 5): replace or complement?
+- ~~Orchestrator run state vs our manifest~~ **Answered (M5):** complement; our state is the truth (ADR-0018).
 - How to resolve name lookups that are ambiguous over time (reused repo names), for the data modelling module.
 - How to define Q1 consistently across eras when the visible AI signals change (trailers until Oct 2025, branches until pushes vanish).
 - Are serverless hourly runs actually within free tiers? Verify current prices before Module 7.
-- Which orchestrator, given the "no 24/7 server" constraint (Module 5).
+- Which orchestrator (Module 5). **Clarified 2026-12-27:** "no always-on server" is about the local PC only; an always-on cloud service is fine within $10/month (requirements.md, ADR-0001 clarification).
 - Which cloud (AWS/Azure/GCP)? Decide in Module 7 from job-ad counts in the target market.
 - Verify at build: PyIceberg version — overwrite-by-filter, transactions, compaction/rewrite, expire_snapshots, orphan removal; memory per day write.
 - Measure lateness: how often/how far `created_at` falls outside its file's hour (sets N).
@@ -421,6 +433,19 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   in the same file, median 40–300 lines apart; 0 cross-file, 0 conflicting.
 - Implementation note in ADR-0013: publish = `overwrite(day filter)` per table (a day is a whole partition), audit on the
   DataFrames before writing; no WAP branch needed for silver.
+
+## Build results (Module 5, 2026-12-27)
+
+- `src/gh_events/orchestration/` (assets, gold, sensors, reconcile, alerts, resources), `orchestration/orchestrate.sh`,
+  `orchestration/dagster.yaml`. 18 new tests (automation conditions, raw error classes, sensor planning, reconcile,
+  alerts, timeouts); full suite 126 passed.
+- Dev run: adopt (48 hours) → sensor downloaded day 3 live (2 at a time) → bronze 1–3 → silver 1 (only needed bronze
+  1–2), then 2, 3 → all 26 dbt nodes. CLI backfill of 2 days ran through the queue.
+- Found and fixed while building: Dagster-type-hint vs `from __future__ import annotations`; dbt sources need one
+  asset per silver table; seeds/dim_date never selected (no silver input) → "never built" trigger; dbt unit tests
+  fail on a fresh lakehouse → CI only; **Spark progress bar in dbt's stdout made dagster-dbt drop 7 of 12
+  materialisations silently**; SQLite instance can't wipe partitions → observations; manifest scan 100 s → reconcile
+  is a scheduled job, not a sensor; ingest pool 2 (ADR-0003), not 4.
 
 ## Break it (Module 4, 2026-12-26; run by the agent, reported as 3 Q&A)
 
