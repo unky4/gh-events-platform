@@ -22,6 +22,7 @@ Spark does the counting (narrow columns, grouped); the classification is plain P
 from __future__ import annotations
 
 import logging
+import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -151,6 +152,7 @@ def with_history(status: str, detail: str, prev: Previous | None) -> Verdict:
 
 def classify(hours: list[HourCounts], days: dict[date, DayFacts], previous: dict[datetime, Previous]) -> dict[datetime, Verdict]:
     first = {c.hour: check_hour(c, days.get(c.hour.date(), DayFacts())) for c in hours}
+    by_hour = {c.hour: c for c in hours}
     # The day equation only means something when no hour of the day is stale: a stale hour (bronze rebuilt, silver
     # not yet) changes bronze's total legitimately. Pending hours hold no rows, so they don't disturb it.
     by_day: dict[date, list[datetime]] = defaultdict(list)
@@ -160,10 +162,26 @@ def classify(hours: list[HourCounts], days: dict[date, DayFacts], previous: dict
         if all(first[h][0] in ("ok", "missing_at_source", "pending") for h in hs):
             error = days.get(d, DayFacts()).equation_error()
             if error:
-                for h in hs:
-                    if first[h][0] == "ok":
-                        first[h] = ("mismatch", f"R2 {error}")
+                # Point at the hours that can hold the gap: rows missing from silver show as dropped > 0 in their
+                # hour (Break it: one fat-fingered hour flagged all 24). If none does, flag the whole day.
+                suspects = [h for h in hs if first[h][0] == "ok" and by_hour[h].dropped > 0] or \
+                           [h for h in hs if first[h][0] == "ok"]
+                for h in suspects:
+                    first[h] = ("mismatch", f"R2 {error}")
     return {h: with_history(s, detail, previous.get(h)) for h, (s, detail) in first.items()}
+
+
+def table_exists(spark: SparkSession, name: str) -> bool:
+    """``spark.catalog.tableExists`` that also works on a V0 JDBC catalog: there, a *missing* table falls through to
+    a view lookup that V0 can't do and raises (the prod catalog is V0 until gold's V1 upgrade)."""
+    try:
+        return spark.catalog.tableExists(name)
+    except Exception:  # noqa: BLE001 - UnsupportedOperationException from the view lookup
+        try:
+            spark.table(name).schema
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
 
 # --- Spark side: counting -----------------------------------------------------------------------------------------
@@ -213,7 +231,7 @@ def _utc(t: datetime) -> datetime:
 
 
 def _per_hour(spark: SparkSession, table: str, scope: Column) -> dict[datetime, tuple[int, str | None]]:
-    if not spark.catalog.tableExists(table):
+    if not table_exists(spark, table):
         return {}
     rows = spark.table(table).where(scope).groupBy("_source_hour") \
         .agg(F.count("*").alias("n"), _sha("_source_sha256").alias("sha")).collect()
@@ -221,7 +239,7 @@ def _per_hour(spark: SparkSession, table: str, scope: Column) -> dict[datetime, 
 
 
 def _per_day(spark: SparkSession, table: str, scope: Column) -> dict[date, int]:
-    if not spark.catalog.tableExists(table):
+    if not table_exists(spark, table):
         return {}
     rows = spark.table(table).where(scope).groupBy(F.to_date("created_at").alias("d")).agg(F.count("*").alias("n")).collect()
     return {r["d"]: r["n"] for r in rows}
@@ -263,7 +281,7 @@ def count(spark: SparkSession, silver: Silver, records: dict[datetime, ManifestR
     sd = _per_day(spark, silver.table("events"), day_scope)
     sqd = _per_day(spark, silver.table("events_quarantine"), day_scope)
     facts: dict[date, DayFacts] = {}
-    if spark.catalog.tableExists(silver.table("runs")):
+    if table_exists(spark, silver.table("runs")):
         runs, audit = silver.table("runs"), silver.table("audit")
         latest = spark.sql(f"""
             SELECT l.day, l.outcome, a.n AS dups FROM (
@@ -302,7 +320,7 @@ def load_previous(spark: SparkSession, days: list[date] | None, table: str = TAB
 
 def unsettled_days(spark: SparkSession, table: str = TABLE) -> list[date]:
     """Days with an hour that isn't settled yet (pending, stale, mismatch, untrusted): re-checked every night."""
-    if not spark.catalog.tableExists(table):
+    if not table_exists(spark, table):
         return []
     return [r["day"] for r in spark.table(table).where(~F.col("status").isin("ok", "missing_at_source"))
             .select("day").distinct().collect()]
@@ -347,7 +365,17 @@ def run(spark: SparkSession, silver: Silver, records: dict[datetime, ManifestRec
                      c.silver_sha256, c.dropped, v.status, v.detail, v.rebuild_attempts, stamp))
     result.repair_days = sorted(set(result.repair_days))
     df = spark.createDataFrame(rows, SCHEMA).coalesce(1)
-    df.writeTo(table).overwrite(_day_scope(days, "hour"))  # those days' rows, whole (a full run: the table)
+    if days is None:
+        df.writeTo(table).overwrite(F.lit(True))  # the whole table
+    else:
+        # One atomic commit that replaces these hours' rows wherever they sit. (An overwrite-by-filter can only drop
+        # whole files, and a full sweep writes every day into one file: Break it, Module 6.) Every checked day
+        # has all 24 of its hours in ``df``, so nothing needs deleting.
+        view = f"dq_new_{uuid.uuid4().hex[:8]}"
+        df.createOrReplaceTempView(view)
+        spark.sql(f"MERGE INTO {table} t USING {view} n ON t.hour = n.hour "
+                  "WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *")
+        spark.catalog.dropTempView(view)
     log.info("reconciliation: %d hour(s) checked: %s", result.checked, dict(result.statuses))
     for p in result.problems[:20]:
         log.warning("reconciliation: %s", p)
@@ -361,7 +389,7 @@ def gold_stale_days(spark: SparkSession, silver: Silver, gold_table: str, days: 
 
     ``int_event_type_daily`` stores silver's ``_bronze_input_hash`` per day. A day silver rebuilt after gold last
     read it, or a day gold never built, shows here. ADR-0021 makes this rare under Dagster; this audits it."""
-    if not spark.catalog.tableExists(gold_table) or not spark.catalog.tableExists(silver.table("events")):
+    if not table_exists(spark, gold_table) or not table_exists(spark, silver.table("events")):
         return []
     scope = _day_scope(days, "created_at")
     s = {r["d"]: r["h"] for r in spark.table(silver.table("events")).where(scope)
@@ -379,3 +407,25 @@ def cross_day_duplicates(spark: SparkSession, silver: Silver, limit: int = 20) -
     dup = spark.table(silver.table("events")).groupBy("event_id").agg(F.count("*").alias("n")).where(F.col("n") > 1)
     n = dup.count()
     return n, [r["event_id"] for r in dup.limit(limit).collect()] if n else []
+
+
+def changed_days_from_commits(spark: SparkSession, silver: Silver, since: datetime) -> set[date]:
+    """Days touched by any Iceberg commit after ``since`` to bronze or silver ``events`` (or silver's quarantine),
+    whoever made it: a pipeline run, a maintenance job, or a fat-fingered ``DELETE`` (Break it, Module 6: a manual
+    delete leaves no trace in Dagster's event log, so the nightly run missed it).
+
+    Reads metadata only: the manifest entries (added = 1, deleted = 2) written by the newer snapshots carry each data
+    file's partition, ``day(created_at)``. Snapshots expire after 7 days (maintenance), so this stays small.
+    Not covered: bronze's quarantine table is unpartitioned (it changes with bronze ``events`` in the same batch;
+    a manual edit to it alone waits for the weekly full sweep)."""
+    stamp = _utc(since).astimezone(timezone.utc).replace(tzinfo=None)
+    days: set[date] = set()
+    for table in (silver.bronze.events, silver.table("events"), silver.table("events_quarantine")):
+        if not table_exists(spark, table):
+            continue
+        rows = spark.sql(f"""
+            SELECT DISTINCT e.data_file.partition.created_at_day AS d
+            FROM {table}.all_entries e JOIN {table}.snapshots s ON e.snapshot_id = s.snapshot_id
+            WHERE s.committed_at > timestamp'{stamp:%Y-%m-%d %H:%M:%S.%f}'""").collect()
+        days |= {r["d"] for r in rows if r["d"] is not None}
+    return days

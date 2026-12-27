@@ -88,7 +88,7 @@ def cmd_reconcile(spark, root: str, days: list[date] | None, full: bool) -> int:
         print(f"rebuild once (outside Dagster): gh-bronze rebuild + gh-silver build --force for {', '.join(r.repair_days)}")
     gold = f"local.{os.environ.get('GH_DBT_SCHEMA', 'gold')}.int_event_type_daily"
     stale = reconciliation.gold_stale_days(spark, silver, gold, days)
-    if not spark.catalog.tableExists(gold):
+    if not reconciliation.table_exists(spark, gold):
         print(f"gold: no {gold} yet, nothing to compare")
     elif stale:
         print(f"gold built from an older silver day: {len(stale)} day(s), {stale[0]} … {stale[-1]}")
@@ -101,7 +101,7 @@ def cmd_reconcile(spark, root: str, days: list[date] | None, full: bool) -> int:
 
 
 def cmd_report(spark) -> int:
-    if not spark.catalog.tableExists(reconciliation.TABLE):
+    if not reconciliation.table_exists(spark, reconciliation.TABLE):
         print("no reconciliation yet: run gh-dq reconcile")
         return 1
     t = reconciliation.TABLE

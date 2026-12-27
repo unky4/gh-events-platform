@@ -130,8 +130,8 @@ def build_assets(settings: Settings) -> list[dg.AssetsDefinition]:
 
     @dg.asset(partitions_def=hourly, pool="ingest", retry_policy=RETRY, output_required=False, group_name="raw",
               kinds={"python"}, io_manager_key="no_storage",
-              check_specs=[dg.AssetCheckSpec("volume_hourly", asset=RAW, description="Below 10% of the same "
-                                             "hour-of-week's 4-week median: warn (ADR-0022)")],
+              check_specs=[dg.AssetCheckSpec("volume_hourly", asset=RAW, description="Below 10% or above 10× of "
+                                             "the same hour-of-week's 4-week median: warn (ADR-0022)")],
               description="One GH Archive hour in the raw zone. Materialised = terminal: landed (status=done) or "
                           "confirmed missing at source (status=missing). 'Not published yet' materialises nothing.")
     def raw_hour(context: dg.AssetExecutionContext, lake: Lake):
@@ -160,7 +160,7 @@ def build_assets(settings: Settings) -> list[dg.AssetsDefinition]:
         yield dg.Output(None, metadata=_metadata(rec))
         v = volume.hourly(hour, volume.manifest_counts(lambda h: read_record(storage, h)))
         if v.status == "warn":
-            alerts.warn(settings.root, f"volume: hour {hour:%Y-%m-%dT%H} unusually low", v.message)
+            alerts.warn(settings.root, f"volume: hour {hour:%Y-%m-%dT%H} unusual", v.message)
         yield _check(v, RAW)
 
     @dg.asset(partitions_def=daily, deps=[dg.AssetDep(raw_hour)], pool="spark", retry_policy=RETRY,

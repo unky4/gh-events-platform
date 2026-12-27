@@ -229,3 +229,14 @@ def test_many_quarantined_lines_block_the_batch_a_few_do_not(spark, lake):
     with pytest.raises(write.BatchFailed, match="too many quarantined"):
         write.rebuild(spark, lake.bronze, [h])
     assert spark.table(lake.bronze.quarantine).count() == 9  # the blocked batch published nothing
+
+
+def test_truncated_raw_file_on_disk_blocks_with_a_clear_message(spark, lake):
+    """Break it (M6): a raw file damaged after landing fails bronze with an actionable message, not Spark's."""
+    h = utc(2024, 3, 14, 6)
+    lake.land_events(h, 300)
+    path = lake.storage.path(keys.raw_key(h))
+    data = path.read_bytes()
+    path.write_bytes(data[: len(data) // 2])
+    with pytest.raises(write.BatchFailed, match="unreadable raw file .*gh-ingest scrub"):
+        write.rebuild(spark, lake.bronze, [h])

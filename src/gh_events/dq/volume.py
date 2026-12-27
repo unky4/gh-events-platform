@@ -6,7 +6,7 @@ With fewer than 3 of the 4 baseline values there is no baseline: the check is *s
 
 Thresholds come from a backtest on every hour of 2015–2025 (manifest line counts):
 
-    hourly    below 10% of usual                        ~15 alerts/yr
+    hourly    below 10% or above 10× of usual           ~16 alerts/yr (the upper side adds ~0.3: Break it, M6)
     daily     below 50% or above 2× of usual            ~4 days/yr
     long-term day below 50% of the median day in the 4 weeks around the same date a year earlier   ~2 days/yr
 
@@ -24,7 +24,7 @@ from typing import Callable
 from gh_events.ingest.models import Status
 
 WEEK = timedelta(days=7)
-HOURLY_LOW = 0.10
+HOURLY_LOW, HOURLY_HIGH = 0.10, 10.0
 DAILY_LOW, DAILY_HIGH = 0.5, 2.0
 LONG_TERM_LOW = 0.5
 BASELINE_WEEKS, BASELINE_MIN = 4, 3
@@ -68,7 +68,7 @@ def _verdict(check: str, value: int | None, usual: float | None, low: float, hig
 
 def hourly(hour: datetime, count_of: CountOf) -> Verdict:
     usual = baseline([count_of(hour - k * WEEK) for k in range(1, BASELINE_WEEKS + 1)])
-    return _verdict("volume_hourly", count_of(hour), usual, HOURLY_LOW, None)
+    return _verdict("volume_hourly", count_of(hour), usual, HOURLY_LOW, HOURLY_HIGH)
 
 
 def day_total(day: date, count_of: CountOf, hours_of_day: Callable[[date], list[datetime]]) -> int | None:

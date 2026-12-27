@@ -106,3 +106,25 @@ def test_cross_day_duplicate_ids_are_counted(sl, spark):
               f"repo_id, repo_name, org_id, org_login, is_public, _source_hour, _source_line, _source_sha256, "
               f"_bronze_input_hash FROM {t} WHERE event_id = 1001")
     assert rec.cross_day_duplicates(spark, sl.silver) == (1, [1001])
+
+
+def test_a_day_recount_after_a_full_sweep_replaces_rows_in_place(sl, table):
+    """Break it (M6): a full sweep writes one file; a later day recount must not need to delete whole files."""
+    built(sl)
+    rec.run(sl.spark, sl.silver, dict(sl.lake.raw), None, table=table)  # full sweep: the 3 known hours, one file
+    sl.spark.sql(f"DELETE FROM {sl.silver.table('events')} WHERE event_id = 1001")
+    recount(sl, table)  # used to fail: "Cannot delete file where some, but not all, rows match filter"
+    assert sl.spark.table(table).count() == 24  # the 3 rows updated in place, the day's other 21 hours added
+    assert status(sl, table, H)[0] == "mismatch"
+    assert status(sl, table, H + timedelta(hours=1))[0] == "ok"  # only the hour that lost a row is flagged
+
+
+def test_a_manual_delete_is_found_from_the_commit_history(sl, table):
+    """Break it (M6): a DELETE outside the pipeline leaves no Dagster event; Iceberg's commit history still names
+    the day it touched."""
+    built(sl)
+    recount(sl, table)
+    since = datetime.now(timezone.utc)
+    assert rec.changed_days_from_commits(sl.spark, sl.silver, since) == set()
+    sl.spark.sql(f"DELETE FROM {sl.silver.table('events')} WHERE event_id = 1001")
+    assert rec.changed_days_from_commits(sl.spark, sl.silver, since) == {DAY}

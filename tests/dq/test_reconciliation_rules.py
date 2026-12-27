@@ -76,3 +76,12 @@ def test_duplicates_dropped_make_the_day_add_up():
 
 def test_silver_with_more_rows_than_bronze_is_a_mismatch():
     assert one(ok_hour(silver_rows=12)).status == "mismatch"
+
+
+def test_day_gap_points_at_the_hour_that_lost_rows():
+    h2 = H.replace(hour=6)
+    lost = ok_hour(silver_rows=5)  # dropped 4, with no duplicates to explain it
+    fine = ok_hour(hour=h2)
+    days = {H.date(): DayFacts(published=True, bronze_rows=18, silver_rows=14, duplicates_dropped=0)}
+    v = classify([lost, fine], days, {})
+    assert v[H].status == "mismatch" and v[h2].status == "ok"

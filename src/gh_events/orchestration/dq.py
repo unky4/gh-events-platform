@@ -1,8 +1,9 @@
 """The per-hour reconciliation in Dagster (ADR-0022): asset, schedules and the repair sensor.
 
 ``dq_reconciliation``  recounts raw → bronze → silver and replaces those days' rows in ``dq.reconciliation_hourly``.
-                       Nightly: the days that changed since its last run (bronze/silver/raw materialisations in
-                       Dagster's event log) plus every day not yet settled. Weekly, and on its first run: everything.
+                       Nightly: the days that changed since its last run (raw/bronze/silver materialisations in
+                       Dagster's event log, and any Iceberg commit to bronze/silver, even one made by hand) plus
+                       every day not yet settled. Weekly, and on its first run: everything.
 ``dq_repairs``         reads the latest reconciliation's ``repair_days`` and asks for one rebuild of each day
                        (bronze, then silver with ``force``, since a deleted silver row leaves the input hash unchanged).
                        Gold follows by itself (ADR-0021). A mismatch that survives it is emailed, not retried.
@@ -10,7 +11,7 @@
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 
 import dagster as dg
 
@@ -59,10 +60,13 @@ def build_dq(settings: Settings, daily: dg.PartitionsDefinition, lakehouse_days:
         last = context.instance.get_latest_materialization_event(DQ)
         if config.days:
             days = sorted(date.fromisoformat(d) for d in config.days)
-        elif config.full or last is None or not session.catalog.tableExists(reconciliation.TABLE):
+        elif config.full or last is None or not reconciliation.table_exists(session, reconciliation.TABLE):
             days = None
         else:
-            days = sorted(changed_days(context.instance, last.timestamp) | set(reconciliation.unsettled_days(session)))
+            since = datetime.fromtimestamp(last.timestamp, timezone.utc)
+            days = sorted(changed_days(context.instance, last.timestamp)  # raw hours landed, days built by Dagster
+                          | reconciliation.changed_days_from_commits(session, lake.silver(), since)  # any commit at all
+                          | set(reconciliation.unsettled_days(session)))
         valid = set(daily.get_partition_keys())
         if days is not None:
             days = [d for d in days if d.isoformat() in valid]

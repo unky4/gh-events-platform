@@ -1,6 +1,6 @@
 # 0022. Data quality strategy: what blocks, what warns, and a per-hour reconciliation
 
-- **Status:** Accepted
+- **Status:** Accepted; superseded in part by [0023](0023-dq-hourly-spike-and-commit-history.md) (hourly upper limit, nightly day selection)
 - **Date:** 2026-12-27
 - **Module:** 6
 

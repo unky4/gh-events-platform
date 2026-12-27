@@ -18,6 +18,8 @@ def test_hour_compares_with_the_same_hour_of_week_not_the_previous_hour():
     night = {**usual, H - timedelta(hours=1): 100_000, H: 600}  # 60% of usual: a normal quiet hour
     assert volume.hourly(H, counts(night)).status == "ok"
     assert volume.hourly(H, counts({**usual, H: 90})).status == "warn"  # below 10%
+    assert volume.hourly(H, counts({**usual, H: 10_500})).status == "warn"  # above 10× (Break it, M6)
+    assert volume.hourly(H, counts({**usual, H: 9_000})).status == "ok"
 
 
 def test_no_baseline_is_skipped_not_passed():

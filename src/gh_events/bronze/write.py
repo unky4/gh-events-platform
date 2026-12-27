@@ -130,19 +130,33 @@ def _replace_hours(new_rows: DataFrame, table: str, hours: list[datetime]) -> No
     session.sql(f"ALTER TABLE {table} DROP BRANCH {WRITE_BRANCH}")
 
 
-def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_id: int | str | None = None) -> dict:
-    """Write one batch of raw lines (columns ``value``, ``_source_file``). Returns per-batch counts."""
-    # Cached on local disk (spark.local.dir), not in the JVM heap: a day's parse is several GB, and
-    # in memory it competed with the write tasks and ran the driver out of heap (Break it, exp. 3).
-    parsed = parse_lines(lines).persist(StorageLevel.DISK_ONLY)
+def _hour_counts(parsed: DataFrame) -> dict:
+    """Per source hour: lines, quarantined, rescued, read-position range. The first action on the batch, so an
+    unreadable raw file (truncated or damaged gzip at rest) fails here: say so instead of Spark's generic error."""
     try:
-        counts = {r["_source_hour"]: r for r in parsed.groupBy("_source_hour").agg(
+        return {r["_source_hour"]: r for r in parsed.groupBy("_source_hour").agg(
             F.count("*").alias("lines"),
             F.count("reason").alias("quarantined"),
             F.count(F.when(F.col("reason").isNull(), F.col("_rescued"))).alias("rescued"),
             F.min("_read_pos").alias("first_pos"),
             F.max("_read_pos").alias("last_pos"),
         ).collect()}
+    except Exception as e:  # noqa: BLE001 - re-raised as BatchFailed or unchanged
+        text = str(e)
+        if "FAILED_READ_FILE" in text or "EOFException" in text or "ZipException" in text:
+            path = text.split("reading file ", 1)[-1].split(" ", 1)[0].rstrip(".") if "reading file " in text else "?"
+            raise BatchFailed(f"unreadable raw file {path} (truncated or damaged on disk); nothing published. "
+                              f"Run `gh-ingest scrub` on that hour, then `gh-ingest quarantine` to re-download it") from None
+        raise
+
+
+def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_id: int | str | None = None) -> dict:
+    """Write one batch of raw lines (columns ``value``, ``_source_file``). Returns per-batch counts."""
+    # Cached on local disk (spark.local.dir), not in the JVM heap: a day's parse is several GB, and
+    # in memory it competed with the write tasks and ran the driver out of heap (Break it, exp. 3).
+    parsed = parse_lines(lines).persist(StorageLevel.DISK_ONLY)
+    try:
+        counts = _hour_counts(parsed)
         if not counts:
             return {"hours": 0, "rows": 0, "quarantined": 0, "rescued": 0, "source_hours": []}
         hours = sorted(counts)

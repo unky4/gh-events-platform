@@ -32,3 +32,4 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0020](0020-orchestration-failure-and-alert-policy.md) | Failure policy: classify, retry transient errors, time out hangs, alert by email | Accepted | 5 |
 | [0021](0021-gold-reprocesses-changed-silver-days.md) | Gold reprocesses the silver days that changed (orchestrator-driven range) | Accepted | 5 |
 | [0022](0022-data-quality-strategy.md) | Data quality: block when our data is wrong, warn when the source is unusual; nightly per-hour reconciliation | Accepted | 6 |
+| [0023](0023-dq-hourly-spike-and-commit-history.md) | DQ after Break it: hourly upper limit (10×); nightly days from Iceberg commit history | Accepted | 6 |
