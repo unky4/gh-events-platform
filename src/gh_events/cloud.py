@@ -89,6 +89,24 @@ def session(silver):
                          app="gh-cloud-daily", local_dir=Path(os.environ.get("GH_SPARK_TMP", "/tmp/spark")))
 
 
+def stop_spark(spark) -> None:
+    """Stop Spark *and* its JVM. spark.stop() alone leaves the Java process (and its heap) alive, so dbt's own
+    6 GB driver then shares the 8 GB task with it and the kernel kills one: the first full cloud run died so."""
+    from pyspark import SparkContext
+
+    spark.stop()
+    gateway = SparkContext._gateway
+    if gateway is None:
+        return
+    proc = getattr(gateway, "proc", None)
+    gateway.shutdown()
+    if proc is not None:
+        proc.stdin.close()  # the gateway JVM exits on EOF from its parent
+        proc.wait(timeout=120)
+    SparkContext._gateway = None
+    SparkContext._jvm = None
+
+
 def gold_tables(spark) -> list[str]:
     try:
         return [r[1] for r in spark.sql(f"SHOW TABLES IN local.{GOLD_NAMESPACE}").collect() if not r[2]]
@@ -186,7 +204,7 @@ def daily(root: str, now: datetime) -> int:
         changed = {d for d in changed if window.allowed(d, now)}  # retention deletes are changes, not news
         unsettled = {d for d in reconciliation.unsettled_days(spark) if window.allowed(d, now)}
     finally:
-        spark.stop()
+        stop_spark(spark)
 
     plan = plan_gold(since, changed, now, SNAPSHOT_RETENTION)
     gold_ok = run_dbt(plan) == 0
@@ -208,7 +226,7 @@ def daily(root: str, now: datetime) -> int:
         log.info("retention: deleted days before %s (healthy month kept) from %s", window.retention_cutoff(now),
                  touched or "nothing")
     finally:
-        spark.stop()
+        stop_spark(spark)
 
     stale = stale_raw(newest_done_hour(storage), now)
     if stale:

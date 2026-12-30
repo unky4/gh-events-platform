@@ -23,7 +23,8 @@ FROM base AS lake
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless procps \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install ".[cloud,gold]"
-COPY dbt ./dbt
+# dbt writes target/ and logs/ inside the project: root-owned, dbt exits 1 without a word.
+COPY --chown=app:app dbt ./dbt
 ENV GH_DBT_DIR=/app/dbt GH_SPARK_TMP=/tmp/spark GH_CATALOG_TYPE=glue AWS_REGION=eu-west-2
 USER app
 # Resolve the Spark packages now, into the image (~/.ivy2.5.2), instead of downloading ~150 MB on every run.
