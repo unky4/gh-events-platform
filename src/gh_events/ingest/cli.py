@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_quarantine(storage, args.hour)
 
     now = utc_now()
-    if is_s3(args.root):  # the cloud holds only the healthy month + the live window (ADR-0033)
+    if is_s3(args.root):  # the cloud holds only the healthy months + the live window (ADR-0035)
         window = CloudWindow.from_env()
         if args.command == "backfill":
             try:

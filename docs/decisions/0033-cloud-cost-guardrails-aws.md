@@ -1,6 +1,6 @@
 # 0033. Cloud cost guardrails on AWS: free plan now, fast per-resource caps, a budget kill switch below the ceiling
 
-- **Status:** Accepted
+- **Status:** Accepted; the healthy-month retention is superseded by [0035](0035-cloud-healthy-window-jan-feb.md) (January and February 2026)
 - **Date:** 2026-12-29
 - **Module:** 7
 - **Supersedes:** [0027](0027-cloud-cost-guardrails.md). Same structure (fast caps + a lagging backstop); the AWS mapping,
@@ -67,7 +67,7 @@ Same as ADR-0027: (A) budget alerts only (fails the requirement), (B) budget kil
      (> 150 MB/day) triggers the kill switch.
    - **Retention, so storage can't creep:**
      - bronze and silver keep a rolling **60 days** in the cloud (old days deleted, snapshots expired), **plus the
-       healthy month** (ADR-0001; about +36 GB, ~\$0.90/month), configured as `GH_CLOUD_HEALTHY_MONTH`;
+       healthy month** (ADR-0001; about +36 GB, ~\$0.90/month), configured as `GH_CLOUD_HEALTHY_MONTH` (now the Jan–Feb `GH_CLOUD_HEALTHY_MONTHS`, ADR-0035);
      - the same window bounds the ingest: a cloud backfill outside it is refused, and the live `--since` is clamped;
      - gold keeps everything (small aggregates);
      - raw keeps everything, on Glacier Instant Retrieval.

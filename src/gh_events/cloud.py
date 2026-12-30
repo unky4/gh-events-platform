@@ -223,7 +223,7 @@ def daily(root: str, now: datetime) -> int:
             log.error("serving: not exported (gold ok=%s, DQ problems=%d): the dashboard keeps the last good export",
                       gold_ok, len(dq.problems))
         touched = apply_retention(spark, silver, load(), window, now)
-        log.info("retention: deleted days before %s (healthy month kept) from %s", window.retention_cutoff(now),
+        log.info("retention: deleted days before %s (healthy months kept) from %s", window.retention_cutoff(now),
                  touched or "nothing")
     finally:
         stop_spark(spark)

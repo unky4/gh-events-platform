@@ -44,3 +44,4 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0032](0032-cloud-identity-iam.md) | Cloud identity: one IAM role per job, least privilege by action and prefix, write-once raw (supersedes 0026) | Accepted | 7 |
 | [0033](0033-cloud-cost-guardrails-aws.md) | Cost guardrails on AWS: free plan, fast caps, $10 budget with a $7 kill switch, cloud retention (supersedes 0027) | Accepted | 7 |
 | [0034](0034-terraform-on-aws.md) | Terraform on AWS: same three stacks, S3 backend with native locking, budget in bootstrap (supersedes 0028) | Accepted | 7 |
+| [0035](0035-cloud-healthy-window-jan-feb.md) | The cloud keeps Jan–Feb 2026 (not one healthy month), so Q2/Q3 can be answered there (supersedes part of 0001, 0033) | Accepted | 7 |
