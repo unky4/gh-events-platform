@@ -81,7 +81,11 @@ def session(silver):
     from gh_events.bronze.spark import build_session
 
     return build_session(silver.lakehouse, master=os.environ.get("GH_SPARK_MASTER", "local[4]"),
-                         driver_memory=os.environ.get("GH_SPARK_DRIVER_MEMORY", "6g"), shuffle_partitions=16,
+                         driver_memory=os.environ.get("GH_SPARK_DRIVER_MEMORY", "6g"),
+                         # Spark's default (200), as locally: 16 put a whole healthy day into a few tasks and ran
+                         # the 6 GB driver out of heap on the first cloud backfill.
+                         shuffle_partitions=int(os.environ["GH_SHUFFLE_PARTITIONS"]) if os.environ.get(
+                             "GH_SHUFFLE_PARTITIONS") else None,
                          app="gh-cloud-daily", local_dir=Path(os.environ.get("GH_SPARK_TMP", "/tmp/spark")))
 
 
