@@ -40,6 +40,8 @@ dagster_home/schedules/
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+*.tfbackend
+!*.tfbackend.example
 crash.log
 
 # OS / editors

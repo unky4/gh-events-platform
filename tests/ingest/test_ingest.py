@@ -76,6 +76,7 @@ def test_404_after_grace_period_is_missing(storage):
     assert len(fetch.calls) == 1  # no retries on a definitive answer
 
 
+@pytest.mark.local_only
 def test_existing_file_without_record_is_repaired_without_download(storage):
     """Challenge 1: killed between landing the file and writing the record."""
     body = make_gz(4)
@@ -87,6 +88,7 @@ def test_existing_file_without_record_is_repaired_without_download(storage):
     assert fetch.calls == []
 
 
+@pytest.mark.local_only
 def test_existing_invalid_file_is_flagged_corrupt_and_kept(storage):
     broken = make_gz(1000)[:50]
     storage.path(keys.raw_key(HOUR)).parent.mkdir(parents=True)
@@ -119,6 +121,7 @@ def test_losing_a_race_goes_to_repair(storage, monkeypatch):
     assert record.status is Status.DONE and record.sha256
 
 
+@pytest.mark.local_only
 def test_lost_file_is_redownloaded_and_hash_compared(storage):
     """Challenge 3: record says done, file gone."""
     body = make_gz(5)
@@ -129,6 +132,7 @@ def test_lost_file_is_redownloaded_and_hash_compared(storage):
     assert restored.status is Status.DONE and restored.last_error is None  # same bytes: faithful restore
 
 
+@pytest.mark.local_only
 def test_lost_file_with_different_bytes_is_flagged(storage):
     done = run(storage, FakeFetch({URL: [Reply(body=make_gz(5))]}))
     storage.path(keys.raw_key(HOUR)).unlink()

@@ -68,7 +68,7 @@ def child_columns(child) -> str:
 
 @dataclass(frozen=True)
 class Silver:
-    lakehouse: Path
+    lakehouse: str | Path
     bronze: Bronze
     namespace: str = "silver"
 

@@ -27,6 +27,7 @@ def test_write_bytes_overwrites_atomically(storage):
     assert list(storage.list_keys("manifest/")) == ["manifest/a.json"]
 
 
+@pytest.mark.local_only
 def test_sweep_removes_only_stale_temp_files(storage):
     """Break it #1: kill -9 skips `finally`, leaving .part files behind."""
     import os
@@ -43,3 +44,13 @@ def test_sweep_removes_only_stale_temp_files(storage):
 
     assert storage.sweep_stale_temp(timedelta(hours=2)) == 1
     assert not abandoned.exists() and in_progress.exists()
+
+
+def test_s3_root_and_prefix_are_parsed():
+    from gh_events.ingest.storage import S3Storage, join, open_storage
+
+    s3 = S3Storage("s3://bucket/some/prefix/", client=object())
+    assert (s3.bucket, s3._key("raw/a.gz")) == ("bucket", "some/prefix/raw/a.gz")
+    assert s3._rel("some/prefix/raw/a.gz") == "raw/a.gz"
+    assert join("s3://b/", "lakehouse", "warehouse") == "s3://b/lakehouse/warehouse"
+    assert type(open_storage("data/lake")).__name__ == "LocalStorage"

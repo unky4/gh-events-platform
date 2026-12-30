@@ -10,7 +10,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "moto[s3]>=5.1"]
+# ADR-0030: S3 storage for the raw zone and manifest in the cloud (boto3); Spark reaches S3 through Hadoop S3A and
+# Iceberg's S3FileIO (jars pinned in bronze/spark.py).
+cloud = ["boto3[crt]>=1.40"]  # crt: needed to read `aws login` credentials on a laptop
 # ADR-0015: gold is a dbt project (dbt/), run on Spark in session mode. dbt v1: v2's Spark adapter is a preview.
 gold = ["dbt-core==1.12.8", "dbt-spark[session]==1.11.1"]
 # ADR-0018: Dagster OSS, run locally. protobuf < 7 because dbt-core requires it; grpcio-health-checking >= 1.76
@@ -24,6 +27,7 @@ gh-bronze = "gh_events.bronze.cli:main"
 gh-silver = "gh_events.silver.cli:main"
 gh-pipeline = "gh_events.pipeline:main"
 gh-dq = "gh_events.dq.cli:main"
+gh-cloud-daily = "gh_events.cloud:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -38,3 +42,4 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["local_only: needs LocalStorage (simulates damage through the filesystem); skipped on S3"]

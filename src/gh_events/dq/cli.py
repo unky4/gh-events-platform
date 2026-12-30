@@ -23,7 +23,7 @@ from gh_events.bronze.cli import DEFAULT_SPARK_TMP
 from gh_events.dq import reconciliation, volume
 from gh_events.ingest.cli import DEFAULT_ROOT
 from gh_events.ingest.ingest import read_record
-from gh_events.ingest.storage import LocalStorage
+from gh_events.ingest.storage import is_s3, join, open_storage
 
 
 def hours_of_day(day: date) -> list[datetime]:
@@ -49,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def cmd_volume(root: str, day: date) -> int:
-    storage = LocalStorage(Path(root))
+    storage = open_storage(root)
     count_of = volume.manifest_counts(lambda h: read_record(storage, h))
     totals: dict = {}
 
@@ -117,7 +117,8 @@ def cmd_report(spark) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    args.root = str(Path(args.root).resolve())  # Iceberg locations must be absolute
+    if not is_s3(args.root):
+        args.root = str(Path(args.root).resolve())  # Iceberg locations must be absolute
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("py4j").setLevel(logging.WARNING)
@@ -125,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_volume(args.root, args.day)
     from gh_events.bronze.spark import build_session
 
-    spark = build_session(Path(args.root) / "lakehouse", driver_memory=args.driver_memory, app="gh-dq",
+    spark = build_session(join(args.root, "lakehouse"), driver_memory=args.driver_memory, app="gh-dq",
                           local_dir=Path(args.spark_tmp).resolve())
     try:
         if args.command == "reconcile":

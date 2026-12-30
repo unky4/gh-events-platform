@@ -33,3 +33,14 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0021](0021-gold-reprocesses-changed-silver-days.md) | Gold reprocesses the silver days that changed (orchestrator-driven range) | Accepted | 5 |
 | [0022](0022-data-quality-strategy.md) | Data quality: block when our data is wrong, warn when the source is unusual; nightly per-hour reconciliation | Accepted | 6 |
 | [0023](0023-dq-hourly-spike-and-commit-history.md) | DQ after Break it: hourly upper limit (10×); nightly days from Iceberg commit history | Accepted | 6 |
+| [0024](0024-cloud-provider-storage-catalog.md) | Cloud: Azure serverless; ADLS Gen2, Iceberg JDBC catalog on the Azure SQL free offer (daily-only access), DuckDB reads | Superseded by 0030 | 7 |
+| [0025](0025-cloud-compute-cron-container-jobs.md) | Cloud compute: scheduled Container Apps jobs; Dagster stays local (amends 0018 for the cloud) | Superseded by 0031 | 7 |
+| [0026](0026-cloud-identity-and-access.md) | Cloud identity: one managed identity per job, least-privilege scopes, no keys, soft delete + versioning on raw | Superseded by 0032 | 7 |
+| [0027](0027-cloud-cost-guardrails.md) | Cost guardrails: fast per-resource caps + $10 budget with a $6 kill switch | Superseded by 0033 | 7 |
+| [0028](0028-terraform-layout-and-state.md) | Terraform: bootstrap / data (prevent_destroy) / platform stacks, remote state in Azure | Superseded by 0034 | 7 |
+| [0029](0029-cloud-catalog-filesystem.md) | Cloud catalog: Iceberg filesystem catalog on ADLS Gen2 after the SQL Server spike failed (apache/iceberg#10068) | Superseded by 0030 | 7 |
+| [0030](0030-cloud-aws-storage-catalog.md) | Cloud: AWS serverless (London); S3, Iceberg on the Glue Data Catalog, DuckDB reads (supersedes 0024, 0029) | Accepted | 7 |
+| [0031](0031-cloud-compute-fargate-scheduled-tasks.md) | Cloud compute: scheduled Fargate tasks, daily on Spot, no NAT gateway (supersedes 0025) | Accepted | 7 |
+| [0032](0032-cloud-identity-iam.md) | Cloud identity: one IAM role per job, least privilege by action and prefix, write-once raw (supersedes 0026) | Accepted | 7 |
+| [0033](0033-cloud-cost-guardrails-aws.md) | Cost guardrails on AWS: free plan, fast caps, $10 budget with a $7 kill switch, cloud retention (supersedes 0027) | Accepted | 7 |
+| [0034](0034-terraform-on-aws.md) | Terraform on AWS: same three stacks, S3 backend with native locking, budget in bootstrap (supersedes 0028) | Accepted | 7 |

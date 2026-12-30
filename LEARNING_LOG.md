@@ -4,13 +4,41 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 6 — Data quality and observability. Branch `m6-quality` (from `main` after the M5 merge). **Phase: Reflect done (2026-12-27). Module 6 complete pending commit/merge.** ADR-0022 accepted.
-- **Last session:** 2026-12-27
-- **Next step:** commit + merge M6 (ask), then Module 7 (cloud + IaC). Measure the weekly full sweep and `all_entries`
-  cost on prod after the pipeline run finishes.
-  **Carry-over — prod pipeline stopped** 2026-12-27 10:35 in bronze batch 1344 (2018-08-06) with Spark's internal
-  `LZ4Exception: Stream is corrupted` (shuffle/spill block, not our data); nothing committed, resumable. Silver done through
-  2018-08-05. Then prod gold (catalog V0→V1 upgrade, backup first, ask learner) and Dagster `adopt`.
+- **Module:** 7 — Cloud and infrastructure as code. Branch `m7-cloud` (from `main` after the M6 merge, which is pushed).
+  **Phase: Explore done. Azure design (ADR-0024…0029) accepted, but the Azure pay-as-you-go sign-up failed
+  (2026-12-29: £1 card check, then "error creating your account", also in incognito) → switched to AWS.
+  ADR-0030…0034 (AWS mapping) Accepted 2026-12-30; 0024…0029 Superseded. MFA on, `aws login` done.**
+  The local filesystem-catalog check (pipeline + dbt 46/46 + pytest 166/166) still holds; the empty-lake and
+  absolute-path fixes carry over.
+- **AWS account:** new sign-up type (Builder ID, projects, no root user), **free plan**: $100 credits, 6 months, AWS
+  cannot charge. Region fixed to `eu-west-2`. ⏰ **Decide upgrade-or-leave before ~mid-June 2027** (plan ends ~end
+  of June 2027; then 90 days before deletion).
+- **Last session:** 2026-12-29
+- **Built 2026-12-30:** Terraform 1.17.3 + AWS provider 6.75 (`~/.local/bin`, plugin cache `~/.terraform.d`).
+  `infra/bootstrap` applied (state bucket, $10 budget before credits, $7 SNS kill-switch trigger, email confirmed);
+  `infra/data` applied (data bucket, write-once raw policy tested, Glue dbs bronze/silver/gold/dq). Glue spike PASS
+  except views (unsupported → ephemeral, as planned); see ADR-0030 Verification.
+- **Built 2026-12-30 (cont.):** code runs on S3: `S3Storage` (boto3, conditional PUT) + `open_storage(root)`; Bronze/Silver
+  accept `s3://` roots (checkpoints in S3); `GH_CATALOG_TYPE=glue` (Glue + S3FileIO, S3A mapped to `s3://`; jars:
+  iceberg-aws-bundle 1.11.0 + hadoop-aws 3.4.2 + s3-transfer-manager 2.44.4, SDK full bundle excluded). Ingest tests run
+  on local and moto S3 (94 pass, 8 local-only). Full suite 191 passed. Live smoke on the real bucket: S3A read,
+  streaming checkpoint on S3 (rerun skips seen files), Iceberg on Glue: PASS (cleaned up). dbt `cloud` → Glue, `dbt debug` OK.
+  Warehouse prefix is `lakehouse/` (code layout), not `lake/`. `infra/platform` applied (33 resources): IAM roles per
+  ADR-0032, ECS cluster + 2 task defs (placeholder GHCR images), schedules **DISABLED**, default VPC + SG + S3 gateway
+  endpoint, log groups 14 d, log-flood alarm, guard Lambda (kill switch + 15-min sweeper), job-failure alerts.
+  Kill switch tested with schedules enabled → disabled both; Terraform state re-synced with `-refresh-only`.
+- **Built 2026-12-30 (cont. 2):** `cloud_window.py` (healthy month 2026-01 + 60 live days: backfill refused outside,
+  live `--since` clamped, retention keeps the healthy month: ADR-0033 amended in place before first use);
+  `gh-cloud-daily` (`cloud.py`: pipeline → gold plan from commit history → dbt → DQ → serving export with LATEST
+  pointer, blocked on failure → retention → freshness); `Dockerfile` (targets raw/lake, jars pre-fetched); GitHub
+  Actions `images.yml` (GHCR with GITHUB_TOKEN). Full suite 206 passed / 8 skipped. Canary-count ingest test pinned to
+  1 worker (completion-order race exposed by slower S3).
+- **Next step:** commit + push `m7-cloud` (learner OK) → workflow builds images → learner makes both GHCR packages
+  public → manual `aws ecs run-task` of raw then lake (healthy month backfill: ~31 manual runs, schedules off) →
+  enable schedules → Break it (kill switch, sweeper, two writers) → docs/costs.md.
+  **Prod pipeline running** (started 2026-12-27 12:33, log `GH_archive/logs/pipeline-20261227-1233.log`): at bronze/silver
+  2019-07-17 on 2026-12-28 06:00, ~4 min/day. Then prod gold (catalog V0→V1 upgrade, backup first, ask learner) and
+  Dagster `adopt`. Measure the weekly full DQ sweep and `all_entries` cost on prod after it finishes.
 - **Pace (since 2026-12-24):** learner asked to move faster. Agent drafts proposals/ADRs from choices made in
   discussion; learner reviews. Challenge scenarios are folded into the ADRs.
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
@@ -139,6 +167,27 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   file, lines tens apart (event `36497197579` 3× on lines 31066/31083/31112 of 2024-03-13-5). ~1 in 1.5M. Verified in raw.
 - **No lateness:** 0 of 21.0M rows outside their file's hour (offsets 0–3,599 s). Files are grouped by event time.
 - Bronze lacked a raw line number (→ ADR-0010).
+
+## Decisions (Module 7, ADR-0024…0028 accepted 2026-12-29)
+
+- **Cloud: Azure**, serverless only, UK South. Job-ad count (ItJobsWatch UK DE, 6 mo to 28 Dec 2026): Azure 40.7%,
+  AWS 28.3%, GCP 13.8%, Databricks 21.3%. Learner's point: mention counts overstate the gap ("Azure or similar"
+  counts only for Azure); ordering holds, so Azure stays.
+- **Catalog (superseded by ADR-0029, 2026-12-29): filesystem catalog on ADLS Gen2.** Spike: SQL Server fails
+  (`ADD COLUMN` on V1 upgrade; hardcoded `LIMIT 1` in namespace-exists). Upstream #10068 open since 2024; JDBC catalog
+  only "guaranteed" on SQLite/Postgres, so no new issue (learner asked: only file if it's a real bug). Postgres
+  ≥ $4.90/mo rejected. Filesystem catalog: no views/rename/ns-properties → dbt staging + fct_events ephemeral in cloud.
+- *Original choice:* **Iceberg JDBC on the Azure SQL free offer.** Key insight: only daily jobs touch the catalog (raw writes
+  files + manifest), so ~31k of 100k free vCore-s/month. Freshness requirement unchanged. Spike SQL Server first;
+  fallback = filesystem catalog. DuckDB reads exported serving files.
+- **Compute:** two cron Container Apps jobs (`raw-hourly`, `lake-daily`), timeouts < interval = no overlap; Dagster
+  local only (amends ADR-0018 for cloud). Gold range from silver's Iceberg commit history. Images on GHCR.
+- **IAM:** a managed identity per job, container-scoped roles, shared-key + SQL password auth disabled; raw =
+  soft delete + versioning 14 days (option B; C/WORM named as the move for multi-team or compliance).
+- **Cost:** learner's rule is "never above $10", not "$0". Azure PAYG has no spending limit, so: fast per-resource caps
+  (job timeouts, SQL free-amount metric → pause mode, cloud-window guard, Log Analytics daily cap) + $10 budget
+  with a kill switch at $6 actual (cost data lags up to a day). Expected bill ~$2–4.
+- **Terraform:** bootstrap / data (`prevent_destroy`) / platform stacks; azurerm backend with Entra auth.
 
 ## Decisions (Module 6, ADR-0022 accepted 2026-12-27)
 
@@ -326,7 +375,7 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
   `merged` actions start (for the gold coverage table).
 - ~~Silver has no table maintenance yet~~ **Done (2026-12-25):** `gh-silver maintain` (expiry, orphans, log-table
   compaction). The dry run on the real lake found 12 files per run-log append (one per core): fixed with `coalesce(1)`.
-- Before Module 7: add Snowflake/Databricks mentions to the planned job-ad count.
+- ~~Snowflake/Databricks in the job-ad count~~ Databricks 21.3% of UK DE ads; Snowflake not in the top 30 (M7).
 
 - Exact end of trusted data per event type, and is the mid-2025 ~40% drop real or a weekend/sampling artefact? (Measure full days, Module 1 or Module 6.)
 - Cause of the 2026 degradation (GitHub feed vs GH Archive collector), still unconfirmed.
@@ -335,9 +384,9 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - ~~Orchestrator run state vs our manifest~~ **Answered (M5):** complement; our state is the truth (ADR-0018).
 - How to resolve name lookups that are ambiguous over time (reused repo names), for the data modelling module.
 - How to define Q1 consistently across eras when the visible AI signals change (trailers until Oct 2025, branches until pushes vanish).
-- Are serverless hourly runs actually within free tiers? Verify current prices before Module 7.
+- ~~Serverless hourly runs within free tiers?~~ **Answered (M7):** yes, ~130k of 180k free vCPU-s (UK South prices 2026-12-28, ADR-0025/0027).
 - Which orchestrator (Module 5). **Clarified 2026-12-27:** "no always-on server" is about the local PC only; an always-on cloud service is fine within $10/month (requirements.md, ADR-0001 clarification).
-- Which cloud (AWS/Azure/GCP)? Decide in Module 7 from job-ad counts in the target market.
+- ~~Which cloud~~ **Answered (M7):** Azure (remote-UK job ads), ADR-0024.
 - Verify at build: PyIceberg version — overwrite-by-filter, transactions, compaction/rewrite, expire_snapshots, orphan removal; memory per day write.
 - Measure lateness: how often/how far `created_at` falls outside its file's hour (sets N).
 - Bronze HDD space: raw ~4.8 TB + bronze (~3.5 TB est.) on ~10 TB free; HDD write speed via ntfs-3g (~15 MB/s) will make a full bronze build slow.
@@ -566,6 +615,21 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 - Tutor: overstated "dbt does MERGE" → dbt's default is view/table; merge is only the default *incremental* strategy on most warehouses.
 - Tutor: M0 "no duplicate ids" held for 5 quiet hours only; 4 full days showed real source duplicates.
 
+## Mistakes and lessons (Module 7)
+
+- **Agent: assumed the filesystem catalog would travel.** It is only safe on storage with atomic rename (ADLS, HDFS,
+  local disk). S3 has none, so the switch to AWS forced a catalog change (Glue). Lesson: when a design rests on a
+  storage guarantee, name the guarantee in the ADR so a provider change flags it.
+- **Agent: cost estimate ignored growth.** ADR-0027 priced a static 50 GB + 80 GB; with live data the lake grows
+  ~36 GB/month. ADR-0033 adds a 60-day cloud retention for bronze/silver.
+
+- **Picked a catalog backend without checking the support matrix** (agent). ADR-0024 chose SQL Server for Iceberg's
+  JDBC catalog; the spike showed it's unsupported (known issue #10068). The spike-first rule caught it at $0 and
+  20 minutes, but reading the issue tracker first would have caught it in two. Lesson: check supported backends
+  before choosing; spike anything less tested.
+- **First catalog cost estimate assumed every hourly run touches the catalog** (agent). Only daily jobs do. Lesson:
+  map who actually calls a resource before costing it.
+
 ## Mistakes and lessons (Module 5)
 
 - Assumed managed Dagster was ~$10/month → hosted orchestrators charge per run/asset (Dagster+ ≈ $70/mo for us,
@@ -674,3 +738,4 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 | 2026-12-26 | 4 | Explore → Build | Branch `m4-modelling`. Learner asked for compact replies, fewer questions, unchanged curriculum. Seven topics (grain, fact types, renames measured on 2015: 436k renamed repos / 765k reused names, dbt, incremental, tests, marts). Chose dbt-spark (simplicity over start-up cost), 2-day lookback + backfills, fct_events view, bot = suffix or type Bot, SCD2 + current name (agent recommendation). Feasibility check passed (catalog V1 needed for views). ADR-0015…0017 accepted. Built 25 models, 31 tests on dev; idempotent re-run; Q1–Q3 answerable. Committed. Break it on a 3-day fixture (rename, late events, broken relationship); dev-refresh fixed; static dbt docs for lineage. Reflect. **Module 4 complete** (prod gold carried over). |
 | 2026-12-27 | 5 | Explore → Reflect | Branch `m5-orchestration`. Eight topics; chose asset-based Dagster, dependency-driven bronze/silver + lookback gold, adopt existing state, email alerts, native (no Docker); clarified "no always-on" = local PC only. ADR-0018…0020 accepted, built `gh_events.orchestration` (sensor, automation, reconcile/adopt, pools, retries, timeouts, alerts), e2e on dev. Break it: corrupt hour → blocked day, alert, auto-recovery; week backfill serial + unchanged silver; found gold skipping late days → ADR-0021 (changed silver range), verified. Reflect. **Module 5 complete.** |
 | 2026-12-27 | 6 | Explore → Reflect | Restarted prod pipeline after a one-off Spark LZ4 shuffle error (lake path move ruled out: Iceberg absolute paths). Four topics; backtested volume rules on 2015–2025 manifest counts (±40% → 300 alerts/yr; same hour-of-week ratios → ~20/yr). ADR-0022 (block vs warn, per-hour reconciliation table, repair loop); corrected at build against ADR-0020 and bronze quarantine; built `gh_events.dq`, Dagster checks/schedules/repair sensor, 3 deferred checks. Break it on a break lake: 5 of 7 caught; 4 bugs fixed; hourly spike + manual delete missed → ADR-0023 (10× upper limit, Iceberg commit history). 163 tests. Reflect. **Module 6 complete.** |
+| 2026-12-28 | 7 | Explore → Decide (drafted) | Branch `m7-cloud`. Six topics: Azure (UK ads; learner questioned mention-count stats), catalog on Azure SQL free offer (my first estimate wrongly assumed hourly catalog access; only daily jobs touch it → $0), cron Container Apps jobs + Dagster local, managed identities + soft delete (B), engineered cost cap (learner: rule is ≤$10, not $0; PAYG has no spending limit → fast per-resource caps + $6 kill switch), Terraform bootstrap/data/platform. Live UK South prices from the Azure Retail Prices API. ADR-0024…0028 drafted, Proposed. |

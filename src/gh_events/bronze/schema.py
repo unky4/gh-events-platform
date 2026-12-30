@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from gh_events.ingest.storage import is_s3, join
+
 CATALOG = "local"  # Spark catalog name; also the catalog name stored in the SQLite catalog file
 
 # What the envelope looks like, 2015–2024 (profiled 2026-12-23). Anything else goes to `_rescued`.
@@ -68,8 +70,8 @@ QUARANTINE_COLUMNS = """
 class Bronze:
     """Names and paths for one bronze environment. The CLI derives it from ``--root``; tests make their own."""
 
-    raw_root: Path  # storage root holding raw/ and manifest/ (gh-ingest's --root)
-    lakehouse: Path  # catalog.db, warehouse/, checkpoints/
+    raw_root: str | Path  # storage root holding raw/ and manifest/ (gh-ingest's --root); a path or s3://bucket
+    lakehouse: str | Path  # catalog.db (local only), warehouse/, checkpoints/
     namespace: str = "bronze"
 
     @property
@@ -81,17 +83,19 @@ class Bronze:
         return f"{CATALOG}.{self.namespace}.events_quarantine"
 
     @property
-    def checkpoint(self) -> Path:
-        return self.lakehouse / "checkpoints" / self.namespace / "events"
+    def checkpoint(self) -> str | Path:
+        # In the cloud it must live in S3: the container's disk dies with the task, and a lost checkpoint
+        # would make the next run re-read every raw file.
+        return join(self.lakehouse, "checkpoints", self.namespace, "events")
 
     @property
     def raw_glob(self) -> str:
-        return str(self.raw_root / "raw" / "gharchive" / "date=*" / "hour=*" / "*.json.gz")
+        return str(join(self.raw_root, "raw", "gharchive", "date=*", "hour=*", "*.json.gz"))
 
     @classmethod
     def from_root(cls, root: str | Path) -> Bronze:
-        root = Path(root)
-        return cls(raw_root=root, lakehouse=root / "lakehouse")
+        root = str(root).rstrip("/") if is_s3(root) else Path(root)
+        return cls(raw_root=root, lakehouse=join(root, "lakehouse"))
 
 
 def create_tables(spark, bronze: Bronze) -> None:

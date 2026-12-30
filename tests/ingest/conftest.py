@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from gh_events.ingest.http import FetchResult
-from gh_events.ingest.storage import LocalStorage
+from gh_events.ingest.storage import LocalStorage, S3Storage
 
 
 def utc(y, m, d, h=0, minute=0):
@@ -57,9 +57,22 @@ class FakeFetch:
         )
 
 
-@pytest.fixture
-def storage(tmp_path) -> LocalStorage:
-    return LocalStorage(tmp_path / "lake")
+@pytest.fixture(params=["local", "s3"])
+def storage(request, tmp_path):
+    """Every ingest test runs twice: on a local directory and on S3 (ADR-0030), the S3 one faked by moto."""
+    if request.param == "local":
+        yield LocalStorage(tmp_path / "lake")
+        return
+    if request.node.get_closest_marker("local_only"):
+        pytest.skip("simulates damage (deleted or edited files) through the local filesystem")
+    boto3 = pytest.importorskip("boto3")
+    moto = pytest.importorskip("moto")
+    with moto.mock_aws():
+        client = boto3.client("s3", region_name="eu-west-2")
+        client.create_bucket(Bucket="test-bucket", CreateBucketConfiguration={"LocationConstraint": "eu-west-2"})
+        s3 = S3Storage("s3://test-bucket/lake", client=client)
+        s3._tmp_dir = tmp_path / "s3-tmp"
+        yield s3
 
 
 
