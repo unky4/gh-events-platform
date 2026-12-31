@@ -13,7 +13,7 @@ The AI reads this at the start of every session and updates it at the end.
 - **AWS account:** new sign-up type (Builder ID, projects, no root user), **free plan**: $100 credits, 6 months, AWS
   cannot charge. Region fixed to `eu-west-2`. ⏰ **Decide upgrade-or-leave before ~mid-June 2027** (plan ends ~end
   of June 2027; then 90 days before deletion).
-- **Last session:** 2026-12-29
+- **Last session:** 2026-12-31
 - **Built 2026-12-30:** Terraform 1.17.3 + AWS provider 6.75 (`~/.local/bin`, plugin cache `~/.terraform.d`).
   `infra/bootstrap` applied (state bucket, $10 budget before credits, $7 SNS kill-switch trigger, email confirmed);
   `infra/data` applied (data bucket, write-once raw policy tested, Glue dbs bronze/silver/gold/dq). Glue spike PASS
@@ -33,12 +33,35 @@ The AI reads this at the start of every session and updates it at the end.
   pointer, blocked on failure → retention → freshness); `Dockerfile` (targets raw/lake, jars pre-fetched); GitHub
   Actions `images.yml` (GHCR with GITHUB_TOKEN). Full suite 206 passed / 8 skipped. Canary-count ingest test pinned to
   1 worker (completion-order race exposed by slower S3).
-- **Next step:** commit + push `m7-cloud` (learner OK) → workflow builds images → learner makes both GHCR packages
-  public → manual `aws ecs run-task` of raw then lake (healthy month backfill: ~31 manual runs, schedules off) →
-  enable schedules → Break it (kill switch, sweeper, two writers) → docs/costs.md.
-  **Prod pipeline running** (started 2026-12-27 12:33, log `GH_archive/logs/pipeline-20261227-1233.log`): at bronze/silver
-  2019-07-17 on 2026-12-28 06:00, ~4 min/day. Then prod gold (catalog V0→V1 upgrade, backup first, ask learner) and
-  Dagster `adopt`. Measure the weekly full DQ sweep and `all_entries` cost on prod after it finishes.
+- **Built and run 2026-12-30/31 (commits 61a9f0f … 8eceb1d on `m7-cloud`, pushed; repo public, GHCR images public):**
+  - **First cloud runs:**
+    - raw ingest of the healthy months by manual `aws ecs run-task`;
+    - bronze + silver backfill at ~6–7 min per healthy day;
+    - `gh-cloud-daily` end to end: gold 46/46 on Glue, DQ reconcile OK, all four serving tables exported.
+  - **Cloud window is now Dec 2025 – Feb 2026 + 60 live days (ADR-0035, corrected once):**
+    - Q1 covers 3 months;
+    - Q2/Q3 publish December 2025 (186,718 repo-months, 864k issues);
+    - January cannot publish: 30 days after it runs past `trusted_end` (2026-02-28).
+  - **Fixes from the first runs:**
+    - shuffle partitions back to the Spark default;
+    - dbt folder owned by `app`;
+    - `stop_spark()` ends the JVM before dbt;
+    - `fct_ai_signals` test key `(event_id, day)`.
+    - ADR-0031 has a "Measured" section.
+  - **Schedules ENABLED 2026-12-31 12:37 UTC** (`schedules_enabled = true` in the git-ignored
+    `infra/platform/terraform.tfvars`): hourly at :07; daily 02:30 UTC on Spot. Job-failure and cost alert emails
+    confirmed.
+  - **Credits used so far: ~$3.70** (backfills + test runs). Bucket ~150 GB.
+- **Next step:** check the first scheduled daily run (2027-01-01 02:30 UTC) →
+  - **Break it**, scheduled by the learner to run unattended at 04:00 on 2027-01-01:
+    - platform `terraform destroy` + `apply`, then backfill a day and compare with local;
+    - cloud window refuses a 2015 backfill;
+    - kill switch with real tasks;
+    - sweeper stops a hung task;
+    - two writers on Glue.
+  - → `docs/costs.md` after a few days of normal running → Reflect → merge `m7-cloud` into `main` (ask).
+  - **Prod local pipeline:** check `GH_archive/logs/pipeline-20261227-1233.log`; then prod gold (catalog V0→V1
+    upgrade, back up first, ask the learner), Dagster `adopt`, measure the weekly DQ sweep / `all_entries` cost.
 - **Pace (since 2026-12-24):** learner asked to move faster. Agent drafts proposals/ADRs from choices made in
   discussion; learner reviews. Challenge scenarios are folded into the ADRs.
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
@@ -629,6 +652,21 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
   before choosing; spike anything less tested.
 - **First catalog cost estimate assumed every hourly run touches the catalog** (agent). Only daily jobs do. Lesson:
   map who actually calls a resource before costing it.
+- **Agent: ADR-0035 promised Q2/Q3 from January + February without doing the censoring arithmetic.** January needs
+  data up to March 2, but `trusted_end` is February 28, so the first fix published nothing (one wasted month-backfill
+  run, ~$1). Corrected in place: December 2025 added. Lesson: before a decision that promises an output, compute the
+  boundary (the month + 30 days must fit inside both the cloud window and the trusted range).
+- **"Works locally" hid four cloud-only failures:**
+  - a hardcoded `shuffle_partitions=16` (OOM at 8 GB);
+  - a root-owned dbt folder in the image (dbt exits 1 silently);
+  - `spark.stop()` not freeing the JVM (two 6 GB drivers in 8 GB);
+  - all found on the first real runs, each fixed in one commit.
+  - Lesson: a container's user, memory limit and process tree are part of the design; the first cloud run is a
+    test, not a formality.
+- **GitHub event ids are not unique over time.** Two id series run side by side, and an id returns about two months
+  later on a different event (423 pairs, Dec 2025 / Feb 2026). It was found by the `unique_combination` test on the
+  first gold build that held both months. Silver dedups per day and the only join also matches on `day`, so no data
+  was wrong. Lesson: a natural key is an assumption to test, and its scope (here: per day) belongs in the grain.
 
 ## Mistakes and lessons (Module 5)
 
@@ -739,3 +777,5 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 | 2026-12-27 | 5 | Explore → Reflect | Branch `m5-orchestration`. Eight topics; chose asset-based Dagster, dependency-driven bronze/silver + lookback gold, adopt existing state, email alerts, native (no Docker); clarified "no always-on" = local PC only. ADR-0018…0020 accepted, built `gh_events.orchestration` (sensor, automation, reconcile/adopt, pools, retries, timeouts, alerts), e2e on dev. Break it: corrupt hour → blocked day, alert, auto-recovery; week backfill serial + unchanged silver; found gold skipping late days → ADR-0021 (changed silver range), verified. Reflect. **Module 5 complete.** |
 | 2026-12-27 | 6 | Explore → Reflect | Restarted prod pipeline after a one-off Spark LZ4 shuffle error (lake path move ruled out: Iceberg absolute paths). Four topics; backtested volume rules on 2015–2025 manifest counts (±40% → 300 alerts/yr; same hour-of-week ratios → ~20/yr). ADR-0022 (block vs warn, per-hour reconciliation table, repair loop); corrected at build against ADR-0020 and bronze quarantine; built `gh_events.dq`, Dagster checks/schedules/repair sensor, 3 deferred checks. Break it on a break lake: 5 of 7 caught; 4 bugs fixed; hourly spike + manual delete missed → ADR-0023 (10× upper limit, Iceberg commit history). 163 tests. Reflect. **Module 6 complete.** |
 | 2026-12-28 | 7 | Explore → Decide (drafted) | Branch `m7-cloud`. Six topics: Azure (UK ads; learner questioned mention-count stats), catalog on Azure SQL free offer (my first estimate wrongly assumed hourly catalog access; only daily jobs touch it → $0), cron Container Apps jobs + Dagster local, managed identities + soft delete (B), engineered cost cap (learner: rule is ≤$10, not $0; PAYG has no spending limit → fast per-resource caps + $6 kill switch), Terraform bootstrap/data/platform. Live UK South prices from the Azure Retail Prices API. ADR-0024…0028 drafted, Proposed. |
+| 2026-12-29/30 | 7 | Decide → Build | ADR-0024…0029 accepted (Azure); SQL Server catalog spike failed → filesystem catalog (0029). Azure sign-up failed → AWS free plan; ADR-0030…0034 accepted. Terraform bootstrap/data/platform applied (budget before credits, kill switch, write-once raw, Glue dbs, Fargate jobs, guard Lambda, alerts). Code on S3 + Glue (S3Storage, glue catalog, cloud window, `gh-cloud-daily`), images on GHCR via Actions. Committed and pushed. |
+| 2026-12-30/31 | 7 | Build (first cloud runs) | Healthy-month ingest + lake backfill on Fargate. Four cloud-only failures fixed (OOM partitions, root-owned dbt dir, JVM not freed before dbt, event-id reuse in a test key). Q2/Q3 empty → ADR-0035 (Jan–Feb), wrong by 2 days → corrected to Dec 2025–Feb 2026; Q2/Q3 now publish December 2025. Full daily job green except freshness. Schedules enabled. ~$3.70 of credits used. Break it scheduled unattended for 2027-01-01 04:00. |

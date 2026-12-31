@@ -89,6 +89,31 @@
   - frequent Spot interruptions → on-demand;
   - ARM images for a further ~20% saving once the build pipeline exists (Module 8).
 
+## Measured (first cloud runs, 2026-12-30/31)
+
+- **`raw-hourly`:** one degraded December 2026 hour (~4.5k lines, 3.6 MB) takes **17 s**. A healthy-month bulk ingest
+  (1 vCPU / 2 GB override, 8 workers) does ~500 hours per 14-minute chunk: a month in 2 chunks, ~30 min.
+  - The sweeper's 20-minute limit is why bulk ingests run as 14-minute chunks. Each chunk resumes from the
+    manifests.
+- **`lake-daily` backfill** (on-demand, `gh-pipeline` with 85-minute runs): **~6–7 min per healthy day**
+  (~3.5M events) for bronze + silver. A month is ~3.5–4 h in 3 runs, ~$1.
+- **`gh-cloud-daily` with nothing new in bronze/silver:**
+  - ~10 min of pipeline checks and maintenance;
+  - gold **15–21 min** (full build of 61 days: 15.5 min; one month's range: 21 min);
+  - DQ ~2 min, export ~1.5 min.
+  - **About 25–40 min in all**, inside the 90-minute timeout. That's ~$0.10–0.15 on-demand per run, a third of
+    that on Spot.
+- **Four first-run failures, none of which could show up locally:**
+  1. Java out of memory in silver: `shuffle_partitions=16` was hardcoded in the daily job. Fixed by using Spark's
+     default (200) as locally.
+  2. dbt exited 1 with no output: the image's dbt folder was root-owned and the job runs as a non-root user.
+     Fixed with `COPY --chown`.
+  3. dbt's Spark was killed mid-build: `spark.stop()` leaves the JVM and its heap alive, so two 6 GB drivers
+     shared 8 GB. `stop_spark()` now also ends the gateway JVM.
+  4. A uniqueness test on `fct_ai_signals` failed: GitHub event ids repeat about two months apart. Fixed in the
+     test key `(event_id, day)`. The data was fine.
+- **Schedules enabled 2026-12-31 12:37 UTC.** The first scheduled daily run on Spot is 2027-01-01 02:30 UTC.
+
 ## How I'd explain this in an interview
 
 "Two scheduled Fargate tasks: a tiny hourly ingest and a daily Spark job on Spot. Every step is idempotent and
