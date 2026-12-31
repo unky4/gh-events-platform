@@ -5,8 +5,8 @@
 - **Retention:** bronze and silver days older than the live window are deleted, except the healthy months. Gold and raw
   are kept (small aggregates; raw on Glacier Instant Retrieval).
 
-Configuration: ``GH_CLOUD_HEALTHY_MONTHS`` (``YYYY-MM`` or ``YYYY-MM..YYYY-MM``, default 2026-01..2026-02: ADR-0035,
-so Q2's 30-day response window for January lies inside the cloud) and ``GH_CLOUD_LIVE_DAYS`` (default 60).
+Configuration: ``GH_CLOUD_HEALTHY_MONTHS`` (``YYYY-MM`` or ``YYYY-MM..YYYY-MM``, default 2025-12..2026-02: ADR-0035,
+so at least one month, December 2025, has its 30-day response window inside the cloud and the trusted range) and ``GH_CLOUD_LIVE_DAYS`` (default 60).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class CloudWindow:
 
     @classmethod
     def from_env(cls) -> CloudWindow:
-        first, _, last = os.environ.get("GH_CLOUD_HEALTHY_MONTHS", "2026-01..2026-02").partition("..")
+        first, _, last = os.environ.get("GH_CLOUD_HEALTHY_MONTHS", "2025-12..2026-02").partition("..")
         y0, m0 = (int(x) for x in first.split("-"))
         y1, m1 = (int(x) for x in (last or first).split("-"))
         start = date(y0, m0, 1)

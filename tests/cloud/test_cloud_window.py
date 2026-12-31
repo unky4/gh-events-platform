@@ -24,10 +24,10 @@ def test_healthy_months_bounds(window):
     assert (window.healthy_start, window.healthy_end) == (date(2026, 1, 1), date(2026, 2, 28))
 
 
-def test_the_default_is_january_and_february_2026(monkeypatch):
+def test_the_default_is_december_2025_to_february_2026(monkeypatch):
     monkeypatch.delenv("GH_CLOUD_HEALTHY_MONTHS", raising=False)
     assert (CloudWindow.from_env().healthy_start, CloudWindow.from_env().healthy_end) == (
-        date(2026, 1, 1), date(2026, 2, 28))
+        date(2025, 12, 1), date(2026, 2, 28))
 
 
 def test_one_month_and_december_month_end_wraps_the_year(monkeypatch):
