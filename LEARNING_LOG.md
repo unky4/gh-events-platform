@@ -67,6 +67,17 @@ The AI reads this at the start of every session and updates it at the end.
 - **Working agreement (since 2026-12-21):** the agent writes all implementation code; the learner owns the
   discussion, decisions, ADRs and interview explanations. Deliberate deviation from AGENTS.md §4, chosen by the learner.
 
+## Break it (Module 8, 2027-01-01, run by the agent)
+
+1. **Broken SQL** (missing comma in `dim_date`, PR #3): `gold` red (PARSE_SYNTAX_ERROR, 2 nodes skipped), merge
+   state BLOCKED. Closed unmerged.
+2. **Wrong answer that still builds** (`stg_events.day` shifted by one hour, PR #4): 58 of 59 dbt nodes passed,
+   including every generic test and the silver↔gold reconciliation. **Only** `fixture_events_dedup_and_day_boundary`
+   failed (4 rows). BLOCKED. Without the fixture assertions this PR would have been green. Closed unmerged.
+3. **Kill switch, then deploy:** guard Lambda invoked with an SNS-shaped event at 17:26 UTC (no task running) →
+   both schedules DISABLED. This PR's merge deploys through CI; expected: schedules stay DISABLED (`ignore_changes`),
+   then `scripts/resume_schedules.py --enable` turns them back on. Result: see the next log entry.
+
 ## Background
 
 - Coming from academia (PhD + postdoc, ~5 years of research, mostly data science on CSV files).
