@@ -7,8 +7,7 @@ Error classes (ADR-0020): ``Transient`` errors and anything unexpected are retri
 failures are not retried and alert straight away; "not published yet" is not an error at all (nothing materialises).
 """
 
-
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import dagster as dg
 
@@ -53,15 +52,15 @@ def permanent(message: str) -> dg.Failure:
 
 
 def hour_of(partition_key: str) -> datetime:
-    return datetime.strptime(partition_key, "%Y-%m-%d-%H:%M").replace(tzinfo=timezone.utc)
+    return datetime.strptime(partition_key, "%Y-%m-%d-%H:%M").replace(tzinfo=UTC)
 
 
 def hour_key(hour: datetime) -> str:
-    return hour.astimezone(timezone.utc).strftime("%Y-%m-%d-%H:%M")
+    return hour.astimezone(UTC).strftime("%Y-%m-%d-%H:%M")
 
 
 def hours_of_day(day: date) -> list[datetime]:
-    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
     return [start + i * HOUR for i in range(24)]
 
 
@@ -79,8 +78,10 @@ def partitions(settings: Settings) -> tuple[dg.HourlyPartitionsDefinition, dg.Da
 # isn't already running. A failed day is not re-requested on every tick (the failure alert goes out instead).
 # Unlike Dagster's built-in `eager()`, not limited to the latest day: catch-up after the PC was off fills older days.
 DAY_READY = (
-    (dg.AutomationCondition.any_deps_updated().since_last_handled()
-     | (dg.AutomationCondition.missing() & ~dg.AutomationCondition.any_deps_missing()).newly_true())
+    (
+        dg.AutomationCondition.any_deps_updated().since_last_handled()
+        | (dg.AutomationCondition.missing() & ~dg.AutomationCondition.any_deps_missing()).newly_true()
+    )
     & ~dg.AutomationCondition.any_deps_missing()
     & ~dg.AutomationCondition.any_deps_in_progress()
     & ~dg.AutomationCondition.in_progress()
@@ -92,7 +93,9 @@ def _metadata(r: ManifestRecord) -> dict:
 
 
 def _already_recorded(instance: dg.DagsterInstance, partition_key: str) -> bool:
-    found = instance.fetch_materializations(dg.AssetRecordsFilter(asset_key=RAW, asset_partitions=[partition_key]), limit=1)
+    found = instance.fetch_materializations(
+        dg.AssetRecordsFilter(asset_key=RAW, asset_partitions=[partition_key]), limit=1
+    )
     return bool(found.records)
 
 
@@ -113,8 +116,13 @@ def _check(v: volume.Verdict, asset: dg.AssetKey) -> dg.AssetCheckResult:
         meta["value"] = v.value
     if v.usual is not None:
         meta["usual"] = round(v.usual)
-    return dg.AssetCheckResult(asset_key=asset, check_name=v.check, passed=v.status != "warn",
-                               severity=dg.AssetCheckSeverity.WARN, metadata=meta)
+    return dg.AssetCheckResult(
+        asset_key=asset,
+        check_name=v.check,
+        passed=v.status != "warn",
+        severity=dg.AssetCheckSeverity.WARN,
+        metadata=meta,
+    )
 
 
 def _skipped(check: str, asset: dg.AssetKey, why: str) -> dg.AssetCheckResult:
@@ -128,12 +136,24 @@ class SilverConfig(dg.Config):
 def build_assets(settings: Settings) -> list[dg.AssetsDefinition]:
     hourly, daily = partitions(settings)
 
-    @dg.asset(partitions_def=hourly, pool="ingest", retry_policy=RETRY, output_required=False, group_name="raw",
-              kinds={"python"}, io_manager_key="no_storage",
-              check_specs=[dg.AssetCheckSpec("volume_hourly", asset=RAW, description="Below 10% or above 10× of "
-                                             "the same hour-of-week's 4-week median: warn (ADR-0022)")],
-              description="One GH Archive hour in the raw zone. Materialised = terminal: landed (status=done) or "
-                          "confirmed missing at source (status=missing). 'Not published yet' materialises nothing.")
+    @dg.asset(
+        partitions_def=hourly,
+        pool="ingest",
+        retry_policy=RETRY,
+        output_required=False,
+        group_name="raw",
+        kinds={"python"},
+        io_manager_key="no_storage",
+        check_specs=[
+            dg.AssetCheckSpec(
+                "volume_hourly",
+                asset=RAW,
+                description="Below 10% or above 10× of the same hour-of-week's 4-week median: warn (ADR-0022)",
+            )
+        ],
+        description="One GH Archive hour in the raw zone. Materialised = terminal: landed (status=done) or "
+        "confirmed missing at source (status=missing). 'Not published yet' materialises nothing.",
+    )
     def raw_hour(context: dg.AssetExecutionContext, lake: Lake):
         hour = hour_of(context.partition_key)
         storage = lake.storage()
@@ -142,8 +162,10 @@ def build_assets(settings: Settings) -> list[dg.AssetsDefinition]:
         if rec.status is Status.MISSING:
             confirm_gap(hour)
         if rec.status is Status.CORRUPT:
-            raise permanent(f"{hour:%Y-%m-%dT%H}: raw file fails validation ({rec.last_error}). "
-                            f"Check it: gh-ingest scrub, then gh-ingest quarantine if it is really corrupt.")
+            raise permanent(
+                f"{hour:%Y-%m-%dT%H}: raw file fails validation ({rec.last_error}). "
+                f"Check it: gh-ingest scrub, then gh-ingest quarantine if it is really corrupt."
+            )
         if rec.status in (Status.FAILED, Status.LOST):
             raise Transient(f"{hour:%Y-%m-%dT%H}: {rec.status} after in-step retries: {rec.last_error}")
         if rec.status is Status.NOT_YET_AVAILABLE:
@@ -163,14 +185,29 @@ def build_assets(settings: Settings) -> list[dg.AssetsDefinition]:
             alerts.warn(settings.root, f"volume: hour {hour:%Y-%m-%dT%H} unusual", v.message)
         yield _check(v, RAW)
 
-    @dg.asset(partitions_def=daily, deps=[dg.AssetDep(raw_hour)], pool="spark", retry_policy=RETRY,
-              automation_condition=DAY_READY, group_name="lakehouse", kinds={"spark", "iceberg"},
-              check_specs=[
-                  dg.AssetCheckSpec("volume_daily", asset=BRONZE, description="Day total below 50% or above 2× of "
-                                    "the same weekday's 4-week median: warn (ADR-0022)"),
-                  dg.AssetCheckSpec("volume_long_term", asset=BRONZE, description="Day total below 50% of the median "
-                                    "day around the same date a year earlier: warn, alert on entering/leaving")],
-              description="Bronze rows of the raw files of this day's 24 hours (each hour replaced whole, ADR-0009).")
+    @dg.asset(
+        partitions_def=daily,
+        deps=[dg.AssetDep(raw_hour)],
+        pool="spark",
+        retry_policy=RETRY,
+        automation_condition=DAY_READY,
+        group_name="lakehouse",
+        kinds={"spark", "iceberg"},
+        check_specs=[
+            dg.AssetCheckSpec(
+                "volume_daily",
+                asset=BRONZE,
+                description="Day total below 50% or above 2× of the same weekday's 4-week median: warn (ADR-0022)",
+            ),
+            dg.AssetCheckSpec(
+                "volume_long_term",
+                asset=BRONZE,
+                description="Day total below 50% of the median "
+                "day around the same date a year earlier: warn, alert on entering/leaving",
+            ),
+        ],
+        description="Bronze rows of the raw files of this day's 24 hours (each hour replaced whole, ADR-0009).",
+    )
     def bronze_day(context: dg.AssetExecutionContext, lake: Lake, spark: SparkSession):
         day = date.fromisoformat(context.partition_key)
         storage = lake.storage()
@@ -189,13 +226,22 @@ def build_assets(settings: Settings) -> list[dg.AssetsDefinition]:
                 if "main changed" in str(e):
                     raise Transient(str(e)) from e  # concurrent commit: the retry branches from the new main
                 raise permanent(f"bronze {day}: {e}") from e
-        yield dg.MaterializeResult(metadata={"hours_done": len(done), "hours_missing": 24 - len(done),
-                                             "rows": result["rows"], "quarantined": result["quarantined"],
-                                             "rescued": result["rescued"]})
+        yield dg.MaterializeResult(
+            metadata={
+                "hours_done": len(done),
+                "hours_missing": 24 - len(done),
+                "rows": result["rows"],
+                "quarantined": result["quarantined"],
+                "rescued": result["rescued"],
+            }
+        )
         if result["rescued"]:  # ADR-0008/0022: unknown keys kept in _rescued are source drift: warn
-            alerts.warn(settings.root, f"bronze {day}: {result['rescued']} row(s) with unknown fields (_rescued)",
-                        "The source added keys bronze doesn't know. Nothing is lost (they are in _rescued); "
-                        "decide whether silver's contract should map them.")
+            alerts.warn(
+                settings.root,
+                f"bronze {day}: {result['rescued']} row(s) with unknown fields (_rescued)",
+                "The source added keys bronze doesn't know. Nothing is lost (they are in _rescued); "
+                "decide whether silver's contract should map them.",
+            )
         yield from _day_volume(day, storage)
 
     def _day_volume(day: date, storage):
@@ -213,21 +259,33 @@ def build_assets(settings: Settings) -> list[dg.AssetsDefinition]:
         long_term = volume.long_term(day, total_of)
         change = volume.long_term_change(long_term, volume.long_term(day - timedelta(days=1), total_of))
         if change:
-            alerts.warn(settings.root, f"volume: {day} {change} the long-term low state (vs a year earlier)",
-                        long_term.message)
+            alerts.warn(
+                settings.root, f"volume: {day} {change} the long-term low state (vs a year earlier)", long_term.message
+            )
         yield _check(daily, BRONZE)
         yield _check(long_term, BRONZE)
 
-    silver_dep = dg.AssetDep(bronze_day, partition_mapping=dg.TimeWindowPartitionMapping(
-        start_offset=-1, end_offset=1, allow_nonexistent_upstream_partitions=True))
+    silver_dep = dg.AssetDep(
+        bronze_day,
+        partition_mapping=dg.TimeWindowPartitionMapping(
+            start_offset=-1, end_offset=1, allow_nonexistent_upstream_partitions=True
+        ),
+    )
 
     @dg.multi_asset(
-        name="silver_day", partitions_def=daily, pool="spark", retry_policy=RETRY, group_name="lakehouse",
-        specs=[dg.AssetSpec(k, deps=[silver_dep], automation_condition=DAY_READY, kinds={"spark", "iceberg"})
-               for k in SILVER_KEYS],
+        name="silver_day",
+        partitions_def=daily,
+        pool="spark",
+        retry_policy=RETRY,
+        group_name="lakehouse",
+        specs=[
+            dg.AssetSpec(k, deps=[silver_dep], automation_condition=DAY_READY, kinds={"spark", "iceberg"})
+            for k in SILVER_KEYS
+        ],
         description="Silver tables for this day (ADR-0013). Reads bronze rows created on the day, which come from "
-                    "raw hours D-1 23 … D+1 00 (ADR-0008), hence bronze days D-1 … D+1. A day whose bronze input "
-                    "hash is unchanged is not rebuilt (outcome=unchanged).")
+        "raw hours D-1 23 … D+1 00 (ADR-0008), hence bronze days D-1 … D+1. A day whose bronze input "
+        "hash is unchanged is not rebuilt (outcome=unchanged).",
+    )
     def silver_day(context: dg.AssetExecutionContext, config: SilverConfig, lake: Lake, spark: SparkSession):
         day = date.fromisoformat(context.partition_key)
         session, silver, contract = spark.get(), lake.silver(), load_contract()

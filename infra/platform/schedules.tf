@@ -14,6 +14,11 @@ resource "aws_scheduler_schedule" "raw" {
   schedule_expression          = "cron(7 * * * ? *)"
   schedule_expression_timezone = "UTC"
   state                        = var.schedules_enabled ? "ENABLED" : "DISABLED"
+  lifecycle {
+    # ADR-0038: on/off belongs to operations. The kill switch disables schedules outside Terraform, and a CI apply
+    # must not silently re-enable them. Resume deliberately: scripts/resume_schedules.py.
+    ignore_changes = [state]
+  }
   flexible_time_window {
     mode = "OFF"
   }
@@ -41,6 +46,11 @@ resource "aws_scheduler_schedule" "lake" {
   schedule_expression          = "cron(30 2 * * ? *)"
   schedule_expression_timezone = "UTC"
   state                        = var.schedules_enabled ? "ENABLED" : "DISABLED"
+  lifecycle {
+    # ADR-0038: on/off belongs to operations. The kill switch disables schedules outside Terraform, and a CI apply
+    # must not silently re-enable them. Resume deliberately: scripts/resume_schedules.py.
+    ignore_changes = [state]
+  }
   flexible_time_window {
     mode = "OFF"
   }

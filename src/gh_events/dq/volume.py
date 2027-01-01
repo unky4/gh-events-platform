@@ -16,10 +16,10 @@ need no Spark and run as soon as an hour lands.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from statistics import median
-from typing import Callable
 
 from gh_events.ingest.models import Status
 
@@ -62,8 +62,9 @@ def _verdict(check: str, value: int | None, usual: float | None, low: float, hig
     ratio = value / usual
     bad = ratio < low or (high is not None and ratio > high)
     bounds = f"below {low:.0%}" + (f" or above {high:.0f}×" if high is not None else "")
-    return Verdict(check, "warn" if bad else "ok", value, usual,
-                   f"{value:,} vs usual {usual:,.0f} ({ratio:.1%}; warn {bounds})")
+    return Verdict(
+        check, "warn" if bad else "ok", value, usual, f"{value:,} vs usual {usual:,.0f} ({ratio:.1%}; warn {bounds})"
+    )
 
 
 def hourly(hour: datetime, count_of: CountOf) -> Verdict:
@@ -84,8 +85,10 @@ def daily(day: date, total_of: Callable[[date], int | None]) -> Verdict:
 
 def long_term(day: date, total_of: Callable[[date], int | None]) -> Verdict:
     anchor = day - timedelta(days=364)
-    usual = baseline([total_of(anchor + timedelta(days=k)) for k in range(-LONG_TERM_SPAN, LONG_TERM_SPAN + 1)],
-                     minimum=LONG_TERM_MIN)
+    usual = baseline(
+        [total_of(anchor + timedelta(days=k)) for k in range(-LONG_TERM_SPAN, LONG_TERM_SPAN + 1)],
+        minimum=LONG_TERM_MIN,
+    )
     return _verdict("volume_long_term", total_of(day), usual, LONG_TERM_LOW, None)
 
 

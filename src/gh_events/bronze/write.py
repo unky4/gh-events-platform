@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pyspark import StorageLevel
 from pyspark.errors import StreamingQueryException
@@ -54,16 +54,31 @@ def _manifest_facts(spark: SparkSession, bronze: Bronze, hours: list[datetime]) 
     storage = open_storage(bronze.raw_root)
     rows = []
     for hour in hours:
-        r = read_record(storage, hour.replace(tzinfo=timezone.utc))
+        r = read_record(storage, hour.replace(tzinfo=UTC))
         if r is None or r.status is not Status.DONE:
-            raise BatchFailed(f"{hour:%Y-%m-%dT%H}: raw file present but manifest says "
-                              f"{r.status if r else 'nothing'}; re-run once ingestion has recorded it")
+            raise BatchFailed(
+                f"{hour:%Y-%m-%dT%H}: raw file present but manifest says "
+                f"{r.status if r else 'nothing'}; re-run once ingestion has recorded it"
+            )
         rows.append((hour, r.sha256, r.line_count))
     return spark.createDataFrame(rows, "_source_hour timestamp, _source_sha256 string, expected_lines bigint")
 
 
-EVENT_COLS = ("id", "type", "created_at", "public", "actor", "repo", "org", "payload", "_rescued",
-              "_source_hour", "_source_line", "_source_sha256", "_ingested_at")
+EVENT_COLS = (
+    "id",
+    "type",
+    "created_at",
+    "public",
+    "actor",
+    "repo",
+    "org",
+    "payload",
+    "_rescued",
+    "_source_hour",
+    "_source_line",
+    "_source_sha256",
+    "_ingested_at",
+)
 QUARANTINE_COLS = ("line", "reason", "_source_hour", "_source_line", "_source_sha256", "_ingested_at")
 
 
@@ -74,8 +89,10 @@ def _check_contiguous(counts: dict) -> None:
     wrong line numbers."""
     for hour, c in counts.items():
         if c["last_pos"] - c["first_pos"] + 1 != c["lines"]:
-            raise BatchFailed(f"{hour:%Y-%m-%dT%H}: its lines were not read contiguously, so line numbers "
-                              f"can't be derived (ADR-0010); this needs a code fix, not a re-run")
+            raise BatchFailed(
+                f"{hour:%Y-%m-%dT%H}: its lines were not read contiguously, so line numbers "
+                f"can't be derived (ADR-0010); this needs a code fix, not a re-run"
+            )
 
 
 # ADR-0022: more than this share of an hour's lines quarantined (and at least QUARANTINE_MIN of them) means our
@@ -86,12 +103,17 @@ QUARANTINE_MIN = 10
 
 
 def _check_quarantine_share(counts: dict) -> None:
-    bad = [(h, c["quarantined"], c["lines"]) for h, c in sorted(counts.items())
-           if c["quarantined"] >= QUARANTINE_MIN and c["quarantined"] > QUARANTINE_MAX_SHARE * c["lines"]]
+    bad = [
+        (h, c["quarantined"], c["lines"])
+        for h, c in sorted(counts.items())
+        if c["quarantined"] >= QUARANTINE_MIN and c["quarantined"] > QUARANTINE_MAX_SHARE * c["lines"]
+    ]
     if bad:
         detail = ", ".join(f"{h:%Y-%m-%dT%H} {q}/{n}" for h, q, n in bad)
-        raise BatchFailed(f"too many quarantined lines ({detail}; limit {QUARANTINE_MAX_SHARE:.1%}): probably a "
-                          f"parsing bug; nothing published. Check a few of the raw lines against bronze/parse.py")
+        raise BatchFailed(
+            f"too many quarantined lines ({detail}; limit {QUARANTINE_MAX_SHARE:.1%}): probably a "
+            f"parsing bug; nothing published. Check a few of the raw lines against bronze/parse.py"
+        )
 
 
 WRITE_BRANCH = "bronze_write"
@@ -125,8 +147,10 @@ def _replace_hours(new_rows: DataFrame, table: str, hours: list[datetime]) -> No
             raise
         # Another commit (e.g. compaction) landed on main after the branch was made. Nothing was published;
         # the branch is dropped by the next run, which branches from the new main (Break it, exp. 4).
-        raise BatchFailed(f"{table}: main changed while this batch was writing (a concurrent commit such as "
-                          f"compaction); nothing was published, re-run the same command") from None
+        raise BatchFailed(
+            f"{table}: main changed while this batch was writing (a concurrent commit such as "
+            f"compaction); nothing was published, re-run the same command"
+        ) from None
     session.sql(f"ALTER TABLE {table} DROP BRANCH {WRITE_BRANCH}")
 
 
@@ -134,19 +158,26 @@ def _hour_counts(parsed: DataFrame) -> dict:
     """Per source hour: lines, quarantined, rescued, read-position range. The first action on the batch, so an
     unreadable raw file (truncated or damaged gzip at rest) fails here: say so instead of Spark's generic error."""
     try:
-        return {r["_source_hour"]: r for r in parsed.groupBy("_source_hour").agg(
-            F.count("*").alias("lines"),
-            F.count("reason").alias("quarantined"),
-            F.count(F.when(F.col("reason").isNull(), F.col("_rescued"))).alias("rescued"),
-            F.min("_read_pos").alias("first_pos"),
-            F.max("_read_pos").alias("last_pos"),
-        ).collect()}
+        return {
+            r["_source_hour"]: r
+            for r in parsed.groupBy("_source_hour")
+            .agg(
+                F.count("*").alias("lines"),
+                F.count("reason").alias("quarantined"),
+                F.count(F.when(F.col("reason").isNull(), F.col("_rescued"))).alias("rescued"),
+                F.min("_read_pos").alias("first_pos"),
+                F.max("_read_pos").alias("last_pos"),
+            )
+            .collect()
+        }
     except Exception as e:  # noqa: BLE001 - re-raised as BatchFailed or unchanged
         text = str(e)
         if "FAILED_READ_FILE" in text or "EOFException" in text or "ZipException" in text:
             path = text.split("reading file ", 1)[-1].split(" ", 1)[0].rstrip(".") if "reading file " in text else "?"
-            raise BatchFailed(f"unreadable raw file {path} (truncated or damaged on disk); nothing published. "
-                              f"Run `gh-ingest scrub` on that hour, then `gh-ingest quarantine` to re-download it") from None
+            raise BatchFailed(
+                f"unreadable raw file {path} (truncated or damaged on disk); nothing published. "
+                f"Run `gh-ingest scrub` on that hour, then `gh-ingest quarantine` to re-download it"
+            ) from None
         raise
 
 
@@ -164,21 +195,32 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
         for f in facts.collect():
             got = counts[f["_source_hour"]]["lines"]
             if got != f["expected_lines"]:
-                raise BatchFailed(f"{f['_source_hour']:%Y-%m-%dT%H}: read {got} lines, raw manifest says "
-                                  f"{f['expected_lines']}; run `gh-ingest scrub` on that hour")
+                raise BatchFailed(
+                    f"{f['_source_hour']:%Y-%m-%dT%H}: read {got} lines, raw manifest says "
+                    f"{f['expected_lines']}; run `gh-ingest scrub` on that hour"
+                )
         _check_contiguous(counts)
         _check_quarantine_share(counts)
-        first_pos = spark.createDataFrame([(h, counts[h]["first_pos"]) for h in hours],
-                                          "_source_hour timestamp, _first_pos bigint")
+        first_pos = spark.createDataFrame(
+            [(h, counts[h]["first_pos"]) for h in hours], "_source_hour timestamp, _first_pos bigint"
+        )
 
-        now = F.lit(datetime.now(timezone.utc).replace(tzinfo=None)).cast("timestamp")
-        enriched = (parsed.join(F.broadcast(facts.drop("expected_lines")), "_source_hour")
-                    .join(F.broadcast(first_pos), "_source_hour")
-                    .withColumn("_source_line", F.col("_read_pos") - F.col("_first_pos") + 1))
-        _replace_hours(enriched.where(F.col("reason").isNull()).select(*EVENT_COLS[:-1], now.alias("_ingested_at")),
-                       bronze.events, hours)
-        _replace_hours(enriched.where(F.col("reason").isNotNull()).select(*QUARANTINE_COLS[:-1], now.alias("_ingested_at")),
-                       bronze.quarantine, hours)
+        now = F.lit(datetime.now(UTC).replace(tzinfo=None)).cast("timestamp")
+        enriched = (
+            parsed.join(F.broadcast(facts.drop("expected_lines")), "_source_hour")
+            .join(F.broadcast(first_pos), "_source_hour")
+            .withColumn("_source_line", F.col("_read_pos") - F.col("_first_pos") + 1)
+        )
+        _replace_hours(
+            enriched.where(F.col("reason").isNull()).select(*EVENT_COLS[:-1], now.alias("_ingested_at")),
+            bronze.events,
+            hours,
+        )
+        _replace_hours(
+            enriched.where(F.col("reason").isNotNull()).select(*QUARANTINE_COLS[:-1], now.alias("_ingested_at")),
+            bronze.quarantine,
+            hours,
+        )
 
         total_q = sum(c["quarantined"] for c in counts.values())
         for hour in hours:
@@ -187,10 +229,22 @@ def process_batch(spark: SparkSession, bronze: Bronze, lines: DataFrame, batch_i
                 log.warning("bronze: %s: %d line(s) quarantined", f"{hour:%Y-%m-%dT%H}", c["quarantined"])
             if c["rescued"]:
                 log.warning("bronze: %s: %d row(s) with rescued (unknown) fields", f"{hour:%Y-%m-%dT%H}", c["rescued"])
-        result = {"hours": len(hours), "rows": sum(c["lines"] for c in counts.values()) - total_q,
-                  "quarantined": total_q, "rescued": sum(c["rescued"] for c in counts.values()), "source_hours": hours}
-        log.info("batch %s: %d hour(s) %s → %s, %d rows, %d quarantined", batch_id, result["hours"],
-                 f"{hours[0]:%Y-%m-%dT%H}", f"{hours[-1]:%Y-%m-%dT%H}", result["rows"], total_q)
+        result = {
+            "hours": len(hours),
+            "rows": sum(c["lines"] for c in counts.values()) - total_q,
+            "quarantined": total_q,
+            "rescued": sum(c["rescued"] for c in counts.values()),
+            "source_hours": hours,
+        }
+        log.info(
+            "batch %s: %d hour(s) %s → %s, %d rows, %d quarantined",
+            batch_id,
+            result["hours"],
+            f"{hours[0]:%Y-%m-%dT%H}",
+            f"{hours[-1]:%Y-%m-%dT%H}",
+            result["rows"],
+            total_q,
+        )
         return result
     finally:
         parsed.unpersist(blocking=True)
@@ -200,8 +254,12 @@ def _with_source(df: DataFrame) -> DataFrame:
     return df.select("value", F.col("_metadata.file_path").alias("_source_file"))
 
 
-def build(spark: SparkSession, bronze: Bronze, max_files_per_batch: int = MAX_FILES_PER_BATCH,
-          on_batch: Callable[[list[datetime]], None] | None = None) -> None:
+def build(
+    spark: SparkSession,
+    bronze: Bronze,
+    max_files_per_batch: int = MAX_FILES_PER_BATCH,
+    on_batch: Callable[[list[datetime]], None] | None = None,
+) -> None:
     """Process every raw file the checkpoint hasn't seen yet, then stop.
 
     ``on_batch(hours)`` runs after each batch is published, with the source hours it replaced (used to build silver
@@ -215,20 +273,26 @@ def build(spark: SparkSession, bronze: Bronze, max_files_per_batch: int = MAX_FI
             on_batch(result["source_hours"])
 
     create_tables(spark, bronze)
-    stream = (spark.readStream.format("text")
-              .option("maxFilesPerTrigger", max_files_per_batch)
-              .option("maxFileAge", MAX_FILE_AGE)
-              .load(bronze.raw_glob))
-    query = (_with_source(stream).writeStream
-             .foreachBatch(run)
-             .option("checkpointLocation", str(bronze.checkpoint))
-             .trigger(availableNow=True)
-             .start())
+    stream = (
+        spark.readStream.format("text")
+        .option("maxFilesPerTrigger", max_files_per_batch)
+        .option("maxFileAge", MAX_FILE_AGE)
+        .load(bronze.raw_glob)
+    )
+    query = (
+        _with_source(stream)
+        .writeStream.foreachBatch(run)
+        .option("checkpointLocation", str(bronze.checkpoint))
+        .trigger(availableNow=True)
+        .start()
+    )
     try:
         query.awaitTermination()
     except StreamingQueryException as e:  # an error inside foreachBatch arrives wrapped; the batch was not committed
         cause = str(e)
-        reason = cause.split("BatchFailed: ", 1)[-1].splitlines()[0] if "BatchFailed" in cause else cause.splitlines()[0]
+        reason = (
+            cause.split("BatchFailed: ", 1)[-1].splitlines()[0] if "BatchFailed" in cause else cause.splitlines()[0]
+        )
         raise BatchFailed(reason) from e
 
 
@@ -246,7 +310,12 @@ def rebuild(spark: SparkSession, bronze: Bronze, hours: list[datetime]) -> dict:
             by_day.setdefault(h.date(), []).append(str(storage.path(keys.raw_key(h))))
     total = {"hours": 0, "rows": 0, "quarantined": 0, "rescued": 0}
     for i, (day, paths) in enumerate(sorted(by_day.items()), 1):
-        r = process_batch(spark, bronze, _with_source(spark.read.format("text").load(paths)), batch_id=f"rebuild {day} [{i}/{len(by_day)}]")
+        r = process_batch(
+            spark,
+            bronze,
+            _with_source(spark.read.format("text").load(paths)),
+            batch_id=f"rebuild {day} [{i}/{len(by_day)}]",
+        )
         for k in total:
             total[k] += r[k]
     return total

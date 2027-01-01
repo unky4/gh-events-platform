@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 
 class OutsideCloudWindow(ValueError):
@@ -38,7 +38,7 @@ class CloudWindow:
         return cls(start, end, int(os.environ.get("GH_CLOUD_LIVE_DAYS", "60")))
 
     def live_start(self, now: datetime) -> date:
-        return (now.astimezone(timezone.utc) - timedelta(days=self.live_days)).date()
+        return (now.astimezone(UTC) - timedelta(days=self.live_days)).date()
 
     def in_healthy(self, d: date) -> bool:
         return self.healthy_start <= d <= self.healthy_end
@@ -55,10 +55,11 @@ class CloudWindow:
             return
         raise OutsideCloudWindow(
             f"{s} … {e} is outside the cloud window: the healthy months {self.healthy_start:%Y-%m}…{self.healthy_end:%Y-%m} or the last "
-            f"{self.live_days} days (from {self.live_start(now)}). History stays local (ADR-0001).")
+            f"{self.live_days} days (from {self.live_start(now)}). History stays local (ADR-0001)."
+        )
 
     def clamp_since(self, since: datetime, now: datetime) -> datetime:
-        start = datetime.combine(self.live_start(now), datetime.min.time(), tzinfo=timezone.utc)
+        start = datetime.combine(self.live_start(now), datetime.min.time(), tzinfo=UTC)
         return max(since, start)
 
     def retention_cutoff(self, now: datetime) -> date:

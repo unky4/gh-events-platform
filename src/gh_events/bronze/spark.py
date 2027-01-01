@@ -58,9 +58,15 @@ def with_task_retries(master: str, max_failures: int = TASK_MAX_FAILURES) -> str
     return f"local[{m.group(1)},{max_failures}]" if m else master
 
 
-def build_session(lakehouse: str | Path, master: str = "local[*]", driver_memory: str = "16g",
-                  shuffle_partitions: int | None = None, app: str = "gh-bronze",
-                  local_dir: Path | None = None, catalog_v1: bool = False) -> SparkSession:
+def build_session(
+    lakehouse: str | Path,
+    master: str = "local[*]",
+    driver_memory: str = "16g",
+    shuffle_partitions: int | None = None,
+    app: str = "gh-bronze",
+    local_dir: Path | None = None,
+    catalog_v1: bool = False,
+) -> SparkSession:
     """``local_dir``: Spark's scratch space for shuffle and spill (default /tmp). A day needs several GB.
 
     ``catalog_v1``: use (and if needed migrate to) the JDBC catalog's V1 schema, which supports views. dbt's gold
@@ -74,8 +80,9 @@ def build_session(lakehouse: str | Path, master: str = "local[*]", driver_memory
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
     kind = catalog_type()
     if is_s3(lakehouse) != (kind == "glue"):
-        raise ValueError(f"catalog {kind!r} with lakehouse {lakehouse!r}: glue needs an s3:// lakehouse, "
-                         "the others a local path")
+        raise ValueError(
+            f"catalog {kind!r} with lakehouse {lakehouse!r}: glue needs an s3:// lakehouse, the others a local path"
+        )
     if kind == "glue":
         warehouse = str(join(lakehouse, "warehouse"))
     else:
@@ -84,7 +91,8 @@ def build_session(lakehouse: str | Path, master: str = "local[*]", driver_memory
         (lakehouse / "warehouse").mkdir(exist_ok=True)
         warehouse = f"file://{lakehouse / 'warehouse'}"
     builder = (
-        SparkSession.builder.master(with_task_retries(master)).appName(app)
+        SparkSession.builder.master(with_task_retries(master))
+        .appName(app)
         .config("spark.jars.packages", ",".join(PACKAGES[kind]))
         .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
         .config(f"spark.sql.catalog.{CATALOG}", "org.apache.iceberg.spark.SparkCatalog")
@@ -109,8 +117,10 @@ def build_session(lakehouse: str | Path, master: str = "local[*]", driver_memory
             .config("spark.hadoop.fs.s3.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
             .config("spark.hadoop.fs.s3a.endpoint.region", region)
             # the SDK's default chain: env vars (a laptop after `aws configure export-credentials`) or the task role
-            .config("spark.hadoop.fs.s3a.aws.credentials.provider",
-                    "software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider")
+            .config(
+                "spark.hadoop.fs.s3a.aws.credentials.provider",
+                "software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider",
+            )
         )
     if catalog_v1 and kind == "jdbc":
         builder = builder.config(f"spark.sql.catalog.{CATALOG}.jdbc.schema-version", "V1")

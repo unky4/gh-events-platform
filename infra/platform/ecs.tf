@@ -24,6 +24,11 @@ resource "aws_cloudwatch_log_group" "lake" {
 # raw-hourly: the existing state-driven live ingest (it plans every hour that isn't terminal, so a missed run is
 # caught up by the next one). The in-container `timeout` is ADR-0031's job timeout.
 resource "aws_ecs_task_definition" "raw" {
+  lifecycle {
+    # A new image means a new revision (task definitions are immutable): register it before the old one is
+    # deregistered, so a schedule firing mid-deploy always finds an active revision (ADR-0038).
+    create_before_destroy = true
+  }
   family                   = "gh-events-raw-hourly"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
@@ -54,6 +59,11 @@ resource "aws_ecs_task_definition" "raw" {
 
 # lake-daily: bronze → silver → gold (changed days) → DQ → serving export, one entrypoint (ADR-0031).
 resource "aws_ecs_task_definition" "lake" {
+  lifecycle {
+    # A new image means a new revision (task definitions are immutable): register it before the old one is
+    # deregistered, so a schedule firing mid-deploy always finds an active revision (ADR-0038).
+    create_before_destroy = true
+  }
   family                   = "gh-events-lake-daily"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"

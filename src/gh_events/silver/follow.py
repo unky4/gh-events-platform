@@ -15,7 +15,7 @@ of competing for the same disk and the SQLite catalog. A silver failure is logge
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 from pyspark.sql import SparkSession
 
@@ -31,7 +31,7 @@ HOUR = timedelta(hours=1)
 
 def input_hours(day: date) -> list[datetime]:
     """The raw hours whose files can hold events of ``day``: D-1 23 through D+1 00."""
-    start = datetime.combine(day, time(0), tzinfo=timezone.utc) - HOUR
+    start = datetime.combine(day, time(0), tzinfo=UTC) - HOUR
     return [start + i * HOUR for i in range(26)]
 
 
@@ -41,7 +41,7 @@ def days_touched(hours: list[datetime]) -> set[date]:
 
 
 def _utc(h: datetime) -> datetime:
-    return h.replace(tzinfo=timezone.utc) if h.tzinfo is None else h.astimezone(timezone.utc)
+    return h.replace(tzinfo=UTC) if h.tzinfo is None else h.astimezone(UTC)
 
 
 class Follower:
@@ -54,8 +54,10 @@ class Follower:
 
     def start(self) -> None:
         """Note what bronze already holds and build the stale days among those that are complete."""
-        self.present = {_utc(r[0]) for r in self.spark.sql(
-            f"SELECT DISTINCT _source_hour FROM {self.silver.bronze.events}").collect()}
+        self.present = {
+            _utc(r[0])
+            for r in self.spark.sql(f"SELECT DISTINCT _source_hour FROM {self.silver.bronze.events}").collect()
+        }
         stale = build.plan(self.spark, self.silver)
         log.info("follower: bronze holds %d hour(s); %d silver day(s) stale", len(self.present), len(stale))
         self.waiting |= set(stale)

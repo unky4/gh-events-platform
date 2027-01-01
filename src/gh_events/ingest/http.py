@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import http.client
-import socket
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -41,7 +40,7 @@ def fetch_to_file(url: str, dest: Path, timeout: float = 60.0) -> FetchResult:
         response = urllib.request.urlopen(request, timeout=timeout)
     except urllib.error.HTTPError as e:
         return FetchResult(status=e.code, error=f"HTTP {e.code}", retry_after=_retry_after(e.headers))
-    except (urllib.error.URLError, socket.timeout, ConnectionError, http.client.HTTPException) as e:
+    except (TimeoutError, urllib.error.URLError, ConnectionError, http.client.HTTPException) as e:
         return FetchResult(status=None, error=f"{type(e).__name__}: {e}")
 
     with response:
@@ -53,7 +52,7 @@ def fetch_to_file(url: str, dest: Path, timeout: float = 60.0) -> FetchResult:
                 while chunk := response.read(CHUNK):
                     f.write(chunk)
                     written += len(chunk)
-        except (socket.timeout, ConnectionError, http.client.HTTPException, OSError) as e:
+        except (TimeoutError, ConnectionError, http.client.HTTPException, OSError) as e:
             return FetchResult(
                 status=response.status,
                 content_length=content_length,
@@ -71,5 +70,5 @@ def head_status(url: str, timeout: float = 30.0) -> int | None:
             return response.status
     except urllib.error.HTTPError as e:
         return e.code
-    except (urllib.error.URLError, socket.timeout, ConnectionError, http.client.HTTPException):
+    except (TimeoutError, urllib.error.URLError, ConnectionError, http.client.HTTPException):
         return None

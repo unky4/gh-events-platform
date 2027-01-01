@@ -7,12 +7,11 @@ import dagster as dg
 
 from gh_events.ingest.models import Status
 from gh_events.orchestration.assets import RAW
-from gh_events.orchestration.dq import DQ, changed_days
 from gh_events.orchestration.definitions import build_defs
+from gh_events.orchestration.dq import DQ, changed_days
 
 from .conftest import record, report, utc
 from .test_raw_and_sensor import H, fake_ingest, run_raw_all  # noqa: F401  (fixture)
-
 
 WEEK = timedelta(days=7)
 
@@ -42,15 +41,20 @@ def test_normal_hour_passes_and_not_published_is_skipped(fake_ingest, lake_asset
 
 def test_repair_sensor_asks_for_one_forced_rebuild_per_day(settings, instance):
     defs = build_defs(settings)
-    instance.report_runless_asset_event(dg.AssetMaterialization(
-        asset_key=DQ, metadata={"repair_days": json.dumps(["2024-03-02", "2024-03-04"])}))
+    instance.report_runless_asset_event(
+        dg.AssetMaterialization(asset_key=DQ, metadata={"repair_days": json.dumps(["2024-03-02", "2024-03-04"])})
+    )
     sensor = defs.get_sensor_def("dq_repairs")
     ctx = dg.build_sensor_context(instance=instance, definitions=defs)
     requests = sensor.evaluate_tick(ctx).run_requests
     assert sorted(r.partition_key for r in requests) == ["2024-03-02", "2024-03-04"]
     assert all(r.run_config["ops"]["silver_day"]["config"]["force"] for r in requests)
-    assert sensor.evaluate_tick(dg.build_sensor_context(instance=instance, definitions=defs,
-                                                         cursor=ctx.cursor)).run_requests == []  # once
+    assert (
+        sensor.evaluate_tick(
+            dg.build_sensor_context(instance=instance, definitions=defs, cursor=ctx.cursor)
+        ).run_requests
+        == []
+    )  # once
 
 
 def test_changed_days_come_from_the_event_log(instance):

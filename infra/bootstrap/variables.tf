@@ -20,3 +20,9 @@ variable "kill_switch_usd" {
   type        = number
   default     = 7
 }
+
+variable "github_repo" {
+  description = "owner/name of the repo whose main branch may deploy the platform stack (ADR-0038)."
+  type        = string
+  default     = "unky4/gh-events-platform"
+}

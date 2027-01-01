@@ -45,3 +45,7 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0033](0033-cloud-cost-guardrails-aws.md) | Cost guardrails on AWS: free plan, fast caps, $10 budget with a $7 kill switch, cloud retention (supersedes 0027) | Accepted | 7 |
 | [0034](0034-terraform-on-aws.md) | Terraform on AWS: same three stacks, S3 backend with native locking, budget in bootstrap (supersedes 0028) | Accepted | 7 |
 | [0035](0035-cloud-healthy-window.md) | The cloud keeps Dec 2025–Feb 2026 (not one healthy month), so Q2/Q3 can be answered there; corrected 2026-12-31 (supersedes part of 0001, 0033) | Accepted | 7 |
+| [0036](0036-ci-checks-on-every-pr.md) | CI: every PR runs lint, tests, dbt on a fixture, Terraform checks and an image build; PRs deploy nothing | Accepted | 8 |
+| [0037](0037-ci-fixture-dataset.md) | CI fixture: a tiny committed raw hour run through the real pipeline (ingest → bronze → silver → dbt) | Accepted | 8 |
+| [0038](0038-deployment-immutable-images-ci-apply-oidc.md) | Deployment: immutable `:<sha>` images, CI applies on merge with GitHub OIDC; schedule state belongs to ops (supersedes part of 0031, 0034) | Accepted | 8 |
+| [0039](0039-branch-protection-and-environments.md) | `main` ruleset (PR + green CI, no bypass, merge commits); AWS is the only cloud environment | Accepted | 8 |

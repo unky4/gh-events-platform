@@ -19,7 +19,7 @@ import os
 import smtplib
 import ssl
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -40,9 +40,13 @@ class Smtp:
         needed = ("GH_ALERT_SMTP_HOST", "GH_ALERT_SMTP_USER", "GH_ALERT_SMTP_PASSWORD", "GH_ALERT_EMAIL_TO")
         if not all(env.get(k) for k in needed):
             return None
-        return cls(host=env["GH_ALERT_SMTP_HOST"], port=int(env.get("GH_ALERT_SMTP_PORT", "465")),
-                   user=env["GH_ALERT_SMTP_USER"], password=env["GH_ALERT_SMTP_PASSWORD"],
-                   to=[a.strip() for a in env["GH_ALERT_EMAIL_TO"].split(",") if a.strip()])
+        return cls(
+            host=env["GH_ALERT_SMTP_HOST"],
+            port=int(env.get("GH_ALERT_SMTP_PORT", "465")),
+            user=env["GH_ALERT_SMTP_USER"],
+            password=env["GH_ALERT_SMTP_PASSWORD"],
+            to=[a.strip() for a in env["GH_ALERT_EMAIL_TO"].split(",") if a.strip()],
+        )
 
 
 def _send(smtp: Smtp, subject: str, body: str) -> None:
@@ -66,7 +70,7 @@ def alert(root: Path | str, subject: str, body: str, smtp: Smtp | None = None) -
     subject = f"[gh-events] {subject}"
     path = Path(root) / "logs" / "alerts.log"
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     with path.open("a") as f:
         f.write(f"{stamp} {subject}\n" + "".join(f"    {line}\n" for line in body.splitlines()))
     smtp = smtp if smtp is not None else Smtp.from_env()
@@ -87,6 +91,6 @@ def warn(root: Path | str, subject: str, body: str = "") -> None:
     year by design, and an email for each would train us to ignore the emails that matter."""
     path = Path(root) / "logs" / "alerts.log"
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     with path.open("a") as f:
         f.write(f"{stamp} [gh-events] WARN {subject}\n" + "".join(f"    {line}\n" for line in body.splitlines()))

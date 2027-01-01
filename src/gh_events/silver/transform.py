@@ -57,7 +57,8 @@ def keyed(bronze_day: DataFrame) -> DataFrame:
 def quarantined(keyed_day: DataFrame) -> DataFrame:
     """Rows whose id isn't an integer: they can't be deduplicated or joined, so they wait here with file and line."""
     return keyed_day.where(F.col("event_id").isNull()).select(
-        "id", "created_at", F.lit("uncastable event_id").alias("reason"), *LINEAGE_COLS)
+        "id", "created_at", F.lit("uncastable event_id").alias("reason"), *LINEAGE_COLS
+    )
 
 
 def losing_copies(keyed_day: DataFrame) -> DataFrame:
@@ -65,8 +66,12 @@ def losing_copies(keyed_day: DataFrame) -> DataFrame:
     narrow = keyed_day.where(F.col("event_id").isNotNull()).select("event_id", "_source_hour", "_source_line")
     dup_ids = narrow.groupBy("event_id").agg(F.count("*").alias("n")).where(F.col("n") > 1).select("event_id")
     first_copy = Window.partitionBy("event_id").orderBy("_source_hour", "_source_line")
-    return (narrow.join(dup_ids, "event_id", "left_semi")
-            .withColumn("_copy", F.row_number().over(first_copy)).where(F.col("_copy") > 1).drop("_copy"))
+    return (
+        narrow.join(dup_ids, "event_id", "left_semi")
+        .withColumn("_copy", F.row_number().over(first_copy))
+        .where(F.col("_copy") > 1)
+        .drop("_copy")
+    )
 
 
 _LOSERS_SCHEMA = "event_id bigint, _source_hour timestamp, _source_line bigint"
@@ -84,23 +89,38 @@ def duplicate_stats(ok: DataFrame, losers: list) -> dict:
     """Copies dropped, and ids whose copies differ in content (then "keep the first" is no longer harmless)."""
     if not losers:
         return {"duplicates_dropped": 0, "conflicting_ids": 0}
-    content = F.sha2(F.to_json(F.struct("type", "created_at", "public", "actor", "repo", "org", "payload", "_rescued")), 256)
+    content = F.sha2(
+        F.to_json(F.struct("type", "created_at", "public", "actor", "repo", "org", "payload", "_rescued")), 256
+    )
     ids = sorted({r["event_id"] for r in losers})
-    conflicting = (ok.where(F.col("event_id").isin(ids)).groupBy("event_id")
-                   .agg(F.count_distinct(content).alias("versions")).where(F.col("versions") > 1).count())
+    conflicting = (
+        ok.where(F.col("event_id").isin(ids))
+        .groupBy("event_id")
+        .agg(F.count_distinct(content).alias("versions"))
+        .where(F.col("versions") > 1)
+        .count()
+    )
     return {"duplicates_dropped": len(losers), "conflicting_ids": conflicting}
 
 
 def events(survivors: DataFrame) -> DataFrame:
     return survivors.select(
-        "event_id", F.col("type").alias("event_type"), "created_at",
-        F.col("actor.id").alias("actor_id"), F.col("actor.login").alias("actor_login"),
-        F.col("repo.id").alias("repo_id"), F.col("repo.name").alias("repo_name"),
-        F.col("org.id").alias("org_id"), F.col("org.login").alias("org_login"),
-        F.col("public").alias("is_public"), *LINEAGE_COLS)
+        "event_id",
+        F.col("type").alias("event_type"),
+        "created_at",
+        F.col("actor.id").alias("actor_id"),
+        F.col("actor.login").alias("actor_login"),
+        F.col("repo.id").alias("repo_id"),
+        F.col("repo.name").alias("repo_name"),
+        F.col("org.id").alias("org_id"),
+        F.col("org.login").alias("org_login"),
+        F.col("public").alias("is_public"),
+        *LINEAGE_COLS,
+    )
 
 
 # --- per-type mapping ------------------------------------------------------------------------------------
+
 
 def _has(path: str) -> Column:
     """The payload has this key (dotted path), whatever its value."""
@@ -156,44 +176,64 @@ def map_type(survivors: DataFrame, t: EventType) -> tuple[DataFrame, dict[str, D
     """→ (the type's table with a transient ``_drift`` column, {child table: DataFrame})."""
     schema = T.StructType(t.payload_schema().fields + [T.StructField(_CORRUPT, T.StringType())])
     p = F.col("_p")
-    rows = (survivors.where(F.col("type") == t.name)
-            .withColumn("_p", F.from_json("payload", schema, {"mode": "PERMISSIVE", "columnNameOfCorruptRecord": _CORRUPT}))
-            .withColumn("_shape", _version(t)))
+    rows = (
+        survivors.where(F.col("type") == t.name)
+        .withColumn("_p", F.from_json("payload", schema, {"mode": "PERMISSIVE", "columnNameOfCorruptRecord": _CORRUPT}))
+        .withColumn("_shape", _version(t))
+    )
     mismatch = p[_CORRUPT].isNotNull()
     for f in t.fields:
         if f.type == "timestamp":
             mismatch = mismatch | _timestamp_failed(_get(p, f.path))
-    rows = (rows.withColumn("_drift", F.when(F.col("_shape") == UNKNOWN, "unknown_shape").when(mismatch, "type_mismatch"))
-            .withColumn("_mapping_version", F.when(F.col("_drift").isNull(), F.col("_shape")).otherwise(UNKNOWN)))
+    rows = rows.withColumn(
+        "_drift", F.when(F.col("_shape") == UNKNOWN, "unknown_shape").when(mismatch, "type_mismatch")
+    ).withColumn("_mapping_version", F.when(F.col("_drift").isNull(), F.col("_shape")).otherwise(UNKNOWN))
     mapped = F.col("_mapping_version") != UNKNOWN
 
     cols = {f.name: _value(_get(p, f.path), f.type) for f in t.fields}
     if t.table in DERIVED:
         cols = DERIVED[t.table](cols)
-    shared = [F.col("event_id"), F.col("created_at"), F.col("repo.id").alias("repo_id"), F.col("actor.id").alias("actor_id")]
-    table = rows.select(*shared, *(F.when(mapped, c).alias(n) for n, c in cols.items()),
-                        "_mapping_version", *LINEAGE_COLS, "_drift")
+    shared = [
+        F.col("event_id"),
+        F.col("created_at"),
+        F.col("repo.id").alias("repo_id"),
+        F.col("actor.id").alias("actor_id"),
+    ]
+    table = rows.select(
+        *shared, *(F.when(mapped, c).alias(n) for n, c in cols.items()), "_mapping_version", *LINEAGE_COLS, "_drift"
+    )
     children = {c.table: _child(rows.where(mapped), p, c, shared) for c in t.children}
     return table, children
 
 
 def _child(rows: DataFrame, p: Column, c: Child, shared: list[Column]) -> DataFrame:
-    exploded = rows.select(*shared, "_mapping_version", *LINEAGE_COLS,
-                           F.posexplode(_get(p, c.array)).alias("_pos", "_item"))
+    exploded = rows.select(
+        *shared, "_mapping_version", *LINEAGE_COLS, F.posexplode(_get(p, c.array)).alias("_pos", "_item")
+    )
     item = F.col("_item")
-    return exploded.select(*SHARED_COLS, (F.col("_pos") + 1).cast("int").alias("commit_position"),
-                           *(_value(_get(item, f.path), f.type).alias(f.name) for f in c.fields),
-                           "_mapping_version", *LINEAGE_COLS)
+    return exploded.select(
+        *SHARED_COLS,
+        (F.col("_pos") + 1).cast("int").alias("commit_position"),
+        *(_value(_get(item, f.path), f.type).alias(f.name) for f in c.fields),
+        "_mapping_version",
+        *LINEAGE_COLS,
+    )
 
 
 # --- baseline profile ------------------------------------------------------------------------------------
+
 
 def payload_paths(survivors: DataFrame, day: date) -> DataFrame:
     """Payload keys per type, two levels deep ("pull_request", "pull_request.title"), with row counts in the sample."""
     sample = survivors.where(F.col("event_id") % PATH_SAMPLE == 0)
     entries = sample.select("type", F.explode(F.map_entries(F.from_json("payload", "map<string,string>"))).alias("e"))
     top = entries.select("type", F.col("e.key").alias("path"))
-    nested = entries.select("type", F.explode(F.json_object_keys("e.value")).alias("sub"), F.col("e.key").alias("k")) \
-        .select("type", F.concat_ws(".", "k", "sub").alias("path"))
-    return (top.unionByName(nested).groupBy("type", "path").agg(F.count("*").alias("n"))
-            .select(F.lit(day).alias("day"), F.col("type").alias("event_type"), "path", "n"))
+    nested = entries.select(
+        "type", F.explode(F.json_object_keys("e.value")).alias("sub"), F.col("e.key").alias("k")
+    ).select("type", F.concat_ws(".", "k", "sub").alias("path"))
+    return (
+        top.unionByName(nested)
+        .groupBy("type", "path")
+        .agg(F.count("*").alias("n"))
+        .select(F.lit(day).alias("day"), F.col("type").alias("event_type"), "path", "n")
+    )

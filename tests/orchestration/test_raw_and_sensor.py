@@ -72,8 +72,9 @@ def test_missing_needs_a_healthy_canary(fake_ingest, lake_assets, settings, inst
     assert run_raw(lake_assets, settings, instance)[0].metadata["status"].value == "missing"
 
 
-def test_weekly_recheck_that_finds_nothing_new_does_not_rematerialise(fake_ingest, lake_assets, settings, instance,
-                                                                      storage):
+def test_weekly_recheck_that_finds_nothing_new_does_not_rematerialise(
+    fake_ingest, lake_assets, settings, instance, storage
+):
     fake_ingest["status"] = Status.MISSING
     record(storage, H, Status.MISSING)
     report(instance, RAW, [KEY], status="missing")
@@ -97,8 +98,9 @@ def test_sensor_requests_unrecorded_due_hours_oldest_first(instance, storage):
     report(instance, RAW, [hour_key(utc(2024, 3, 3, h)) for h in (0, 1, 2)], status="done")
     record(storage, utc(2024, 3, 3, 4), Status.CORRUPT)  # needs a human: never requested in a loop
     record(storage, utc(2024, 3, 3, 5), Status.DONE)  # done outside Dagster: reconcile's job, not a download
-    chosen, _ = plan_raw(instance, storage, keys_until(utc(2024, 3, 3, 23)), NOW, recheck=set(),
-                         in_flight={hour_key(utc(2024, 3, 3, 6))})
+    chosen, _ = plan_raw(
+        instance, storage, keys_until(utc(2024, 3, 3, 23)), NOW, recheck=set(), in_flight={hour_key(utc(2024, 3, 3, 6))}
+    )
     assert chosen == [hour_key(utc(2024, 3, 3, h)) for h in (3, 7, 8, 9, 10)]  # 11+ not published yet
 
 
@@ -108,10 +110,23 @@ def test_sensor_rechecks_missing_hours_weekly_and_caps_requests(instance, storag
     record(storage, recent, Status.MISSING, last_checked_at=NOW - timedelta(days=1))
     report(instance, RAW, [hour_key(old), hour_key(recent)], status="missing")
     report(instance, RAW, keys_until(utc(2024, 3, 3, 10)), status="done")
-    chosen, _ = plan_raw(instance, storage, keys_until(utc(2024, 3, 3, 10)), NOW,
-                         recheck={hour_key(old), hour_key(recent)}, in_flight=set())
+    chosen, _ = plan_raw(
+        instance,
+        storage,
+        keys_until(utc(2024, 3, 3, 10)),
+        NOW,
+        recheck={hour_key(old), hour_key(recent)},
+        in_flight=set(),
+    )
     assert chosen == [hour_key(old)]
     report(instance, RAW, [], status="done")
-    many, _ = plan_raw(instance, storage, [hour_key(utc(2024, 1, 1) + timedelta(hours=i)) for i in range(100)], NOW,
-                       recheck=set(), in_flight=set(), limit=48)
+    many, _ = plan_raw(
+        instance,
+        storage,
+        [hour_key(utc(2024, 1, 1) + timedelta(hours=i)) for i in range(100)],
+        NOW,
+        recheck=set(),
+        in_flight=set(),
+        limit=48,
+    )
     assert len(many) == 48 and many[0] == hour_key(utc(2024, 1, 1))

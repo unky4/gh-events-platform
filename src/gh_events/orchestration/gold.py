@@ -6,7 +6,6 @@ dbt's own 2-day lookback (ADR-0017) only when none did; a backfill passes ``star
 bronze or silver.
 """
 
-
 import json
 import os
 import sys
@@ -27,8 +26,7 @@ DBT_ATTEMPT_SECONDS = 60 * 60
 # input, so "silver changed" never selects them), and nothing upstream is still running. Missing silver days don't
 # block gold: the history has gaps by nature, and the lookback reads whatever is there.
 GOLD_READY = (
-    (dg.AutomationCondition.any_deps_updated().since_last_handled()
-     | dg.AutomationCondition.missing().newly_true())
+    (dg.AutomationCondition.any_deps_updated().since_last_handled() | dg.AutomationCondition.missing().newly_true())
     & ~dg.AutomationCondition.any_deps_in_progress()
     & ~dg.AutomationCondition.in_progress()
 ).with_label("gold_ready")
@@ -70,8 +68,12 @@ def changed_silver_days(instance: dg.DagsterInstance, gold_keys: Iterable[dg.Ass
         return None
     days, cursor = set(), None
     while True:
-        page = instance.fetch_materializations(dg.AssetRecordsFilter(asset_key=SILVER, after_storage_id=min(built)),
-                                               limit=1000, cursor=cursor, ascending=True)
+        page = instance.fetch_materializations(
+            dg.AssetRecordsFilter(asset_key=SILVER, after_storage_id=min(built)),
+            limit=1000,
+            cursor=cursor,
+            ascending=True,
+        )
         for r in page.records:
             mat = r.asset_materialization
             outcome = mat.metadata.get("outcome")
@@ -99,8 +101,14 @@ def build_gold(settings: Settings) -> tuple[dg.AssetsDefinition, DbtCliResource]
 
     # Unit tests run in CI, not here (ADR-0017): on a fresh lakehouse dbt runs them before the model's first build,
     # and they fail because the relation doesn't exist yet.
-    @dbt_assets(manifest=project.manifest_path, project=project, dagster_dbt_translator=Translator(),
-                exclude="resource_type:unit_test", pool="spark", retry_policy=RETRY)
+    @dbt_assets(
+        manifest=project.manifest_path,
+        project=project,
+        dagster_dbt_translator=Translator(),
+        exclude="resource_type:unit_test",
+        pool="spark",
+        retry_policy=RETRY,
+    )
     def gold(context: dg.AssetExecutionContext, dbt: DbtCliResource, config: GoldConfig):
         args = ["build"]
         start, end = config.start_day, config.end_day
@@ -118,5 +126,6 @@ def build_gold(settings: Settings) -> tuple[dg.AssetsDefinition, DbtCliResource]
             yield from invocation.stream()
 
     dbt_exe = Path(sys.executable).with_name("dbt")  # the venv's dbt, whether or not the venv is on PATH
-    return gold, DbtCliResource(project_dir=project, profiles_dir=str(DBT_DIR), target=settings.dbt_target,
-                                dbt_executable=str(dbt_exe))
+    return gold, DbtCliResource(
+        project_dir=project, profiles_dir=str(DBT_DIR), target=settings.dbt_target, dbt_executable=str(dbt_exe)
+    )

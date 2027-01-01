@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -16,18 +16,25 @@ from gh_events.ingest.models import ManifestRecord, Status
 from gh_events.ingest.storage import LocalStorage
 from gh_events.ingest.validate import validate_stream
 
-NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
 
 
 def utc(y, m, d, h=0, minute=0, s=0):
-    return datetime(y, m, d, h, minute, s, tzinfo=timezone.utc)
+    return datetime(y, m, d, h, minute, s, tzinfo=UTC)
 
 
 def event(i, created_at, **extra):
     e = {
-        "id": str(1000 + i), "type": "PushEvent",
-        "actor": {"id": i, "login": f"user{i}", "display_login": f"user{i}", "gravatar_id": "",
-                  "url": "u", "avatar_url": "a"},
+        "id": str(1000 + i),
+        "type": "PushEvent",
+        "actor": {
+            "id": i,
+            "login": f"user{i}",
+            "display_login": f"user{i}",
+            "gravatar_id": "",
+            "url": "u",
+            "avatar_url": "a",
+        },
         "repo": {"id": 10 + i, "name": f"o/r{i}", "url": "u"},
         "payload": {"ref": "refs/heads/main", "size": 1},
         "public": True,
@@ -56,8 +63,15 @@ class Lake:
             path.write_bytes(gzip.compress(text.encode()))
             with path.open("rb") as f:
                 facts = validate_stream(f)
-            rec = ManifestRecord(hour=hour, status=Status.DONE, bytes=facts.bytes, line_count=facts.line_count,
-                                 sha256=facts.sha256, ingested_at=NOW, last_checked_at=NOW)
+            rec = ManifestRecord(
+                hour=hour,
+                status=Status.DONE,
+                bytes=facts.bytes,
+                line_count=facts.line_count,
+                sha256=facts.sha256,
+                ingested_at=NOW,
+                last_checked_at=NOW,
+            )
         write_record(self.storage, rec)
         self.raw[hour] = rec
         return rec

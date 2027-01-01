@@ -1,19 +1,19 @@
 """Everything the orchestration reads from the environment, in one place.
 
-    GH_EVENTS_ROOT     storage root: raw zone, manifest and lakehouse (same as every CLI)
-    GH_ORCH_START      first hour the orchestrator manages (default 2015-01-01T00, ADR-0001)
-    GH_ORCH_END        optional last hour: a dev environment with a few days of raw sets it, so the sensor never
-                       tries to download the rest of history into it
-    GH_DBT_TARGET      dbt profile target (dev | prod); gold is written to the lakehouse under GH_EVENTS_ROOT
-    GH_SPARK_MEMORY    Spark driver memory for bronze/silver runs (default 16g)
-    GH_BRONZE_SPARK_TMP  Spark scratch space, never the OS disk (default ./data/spark-tmp)
+GH_EVENTS_ROOT     storage root: raw zone, manifest and lakehouse (same as every CLI)
+GH_ORCH_START      first hour the orchestrator manages (default 2015-01-01T00, ADR-0001)
+GH_ORCH_END        optional last hour: a dev environment with a few days of raw sets it, so the sensor never
+                   tries to download the rest of history into it
+GH_DBT_TARGET      dbt profile target (dev | prod); gold is written to the lakehouse under GH_EVENTS_ROOT
+GH_SPARK_MEMORY    Spark driver memory for bronze/silver runs (default 16g)
+GH_BRONZE_SPARK_TMP  Spark scratch space, never the OS disk (default ./data/spark-tmp)
 """
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from gh_events.bronze.cli import DEFAULT_SPARK_TMP
@@ -24,7 +24,7 @@ DBT_DIR = REPO / "dbt"
 
 
 def _hour(text: str) -> datetime:
-    return datetime.strptime(text, "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
+    return datetime.strptime(text, "%Y-%m-%dT%H").replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)

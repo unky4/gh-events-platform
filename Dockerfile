@@ -29,6 +29,10 @@ ENV GH_DBT_DIR=/app/dbt GH_SPARK_TMP=/tmp/spark GH_CATALOG_TYPE=glue AWS_REGION=
 USER app
 # Resolve the Spark packages now, into the image (~/.ivy2.5.2), instead of downloading ~150 MB on every run.
 # Building the session doesn't contact AWS: the Glue catalog connects on first use.
-RUN python -c "from gh_events.bronze.spark import build_session as b; \
-b('s3://prefetch/lakehouse', master='local[1]', driver_memory='512m', local_dir=__import__('pathlib').Path('/tmp/spark')).stop()"
+# Three attempts: Maven Central sometimes refuses a burst of CI downloads for a moment (seen 2027-01-01).
+RUN for attempt in 1 2 3; do \
+      python -c "from gh_events.bronze.spark import build_session as b; \
+b('s3://prefetch/lakehouse', master='local[1]', driver_memory='512m', local_dir=__import__('pathlib').Path('/tmp/spark')).stop()" \
+      && exit 0; echo "jar prefetch failed (attempt $attempt), retrying in 20 s"; sleep 20; \
+    done; exit 1
 CMD ["gh-cloud-daily"]

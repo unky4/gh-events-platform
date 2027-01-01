@@ -11,12 +11,24 @@ from importlib import resources
 
 from pyspark.sql import types as T
 
-SQL_TYPE = {"bigint": "BIGINT", "int": "INT", "boolean": "BOOLEAN", "string": "STRING",
-            "timestamp": "TIMESTAMP", "present": "BOOLEAN"}
+SQL_TYPE = {
+    "bigint": "BIGINT",
+    "int": "INT",
+    "boolean": "BOOLEAN",
+    "string": "STRING",
+    "timestamp": "TIMESTAMP",
+    "present": "BOOLEAN",
+}
 # How each field is read from JSON. Timestamps arrive as strings and are parsed afterwards; a `present` flag
 # reads the value as text (objects keep their JSON text), so "not NULL" means the key is there.
-_JSON_TYPE = {"bigint": T.LongType(), "int": T.IntegerType(), "boolean": T.BooleanType(),
-              "string": T.StringType(), "timestamp": T.StringType(), "present": T.StringType()}
+_JSON_TYPE = {
+    "bigint": T.LongType(),
+    "int": T.IntegerType(),
+    "boolean": T.BooleanType(),
+    "string": T.StringType(),
+    "timestamp": T.StringType(),
+    "present": T.StringType(),
+}
 
 
 @dataclass(frozen=True)
@@ -36,6 +48,7 @@ class Version:
 @dataclass(frozen=True)
 class Child:
     """A list inside the payload that becomes its own table, one row per element (e.g. push commits)."""
+
     table: str
     array: str
     fields: tuple[Field, ...]
@@ -99,11 +112,14 @@ def parse(text: str) -> Contract:
     types = {}
     for name, t in raw["types"].items():
         types[name] = EventType(
-            name=name, table=t["table"],
+            name=name,
+            table=t["table"],
             versions=tuple(Version(v["name"], tuple(v["require"]), tuple(v.get("forbid", ()))) for v in t["versions"]),
             fields=_fields(t["fields"]),
             actions=tuple(t["actions"]) if "actions" in t else None,
-            children=tuple(Child(cname, c["array"], _fields(c["fields"])) for cname, c in t.get("children", {}).items()),
+            children=tuple(
+                Child(cname, c["array"], _fields(c["fields"])) for cname, c in t.get("children", {}).items()
+            ),
         )
         for f in types[name].fields + tuple(f for c in types[name].children for f in c.fields):
             if f.type not in SQL_TYPE:

@@ -4,16 +4,17 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 7 — Cloud and infrastructure as code. Branch `m7-cloud` (from `main` after the M6 merge, which is pushed).
-  **Phase: Explore done. Azure design (ADR-0024…0029) accepted, but the Azure pay-as-you-go sign-up failed
-  (2026-12-29: £1 card check, then "error creating your account", also in incognito) → switched to AWS.
-  ADR-0030…0034 (AWS mapping) Accepted 2026-12-30; 0024…0029 Superseded. MFA on, `aws login` done.**
-  The local filesystem-catalog check (pipeline + dbt 46/46 + pytest 166/166) still holds; the empty-lake and
-  absolute-path fixes carry over.
+- **Module:** 8 — CI/CD and testing. Branch `m8-ci` (from `main` after the M7 merge `828d747`, pushed 2027-01-01).
+  **Phase: Propose. Explore done 2027-01-01 (topics 1–5). ADR-0036…0039 drafted, reviewed by the learner, Challenge done (rollback OK; missed the concurrent-apply race → `concurrency` group + state lock added to 0038; misread fix 1 as still re-enabling the schedules → explained). ADR-0036…0039 Accepted 2027-01-01. Phase: Build. Step 1 done locally:** ruff pinned (0.17.8, rules in pyproject, 137 auto-fixes + 53 files reformatted, 214 passed / 8 skipped after); `ci.yml` (lint → pytest in 3 parallel shards, Java 17, Ivy cache → terraform fmt/validate); `images.yml` builds on PRs without push, drops `m7-cloud`. Suite is ~10 min locally, all Spark (DQ lake tests 10–30 s each) → shards. Not yet run on GitHub (needs a push + PR). Step 1 pushed (7998222, 7f7fdd5), draft PR #1; first run all green except one transient Maven Central refusal in the lake image build (passed on re-run → 3-attempt retry added to the Dockerfile). **Step 2 built locally:** fixture as code (`tests/fixtures/gold/events.py`, 4 hours, v1+v2 payloads, 18 lines), `build_lake.py` (land → real pipeline → dbt), 5 fixture assertions in `dbt/tests/fixture/` (var `fixture`), `gold` CI job. ~3 min locally. Proven: removing the `[bot]` rule → only the fixture test fails (generic tests pass). Found: dbt unit tests of incremental models need the table → build, then unit tests. Step 2 pushed (da8ae6a), all 8 checks green (gold 2m13s). **Step 3 applied 2027-01-01:** bootstrap (OIDC provider + `gh-events-ci-deploy` role), platform from the laptop one last time (task defs rev 3 pinned to `:828d747…`, `ignore_changes` on schedule state, create_before_destroy; no drift after; schedules ENABLED). Role checked with the IAM simulator (needs `aws:RequestedRegion`: the new account type has a region SCP). GitHub vars TF_STATE_BUCKET, AWS_DEPLOY_ROLE_ARN; secret ALERT_EMAIL (learner). `images.yml` → `deploy.yml` (build-deploy). First CI deploy happens at the PR #1 merge. Step 3 pushed (a56e564), checks green, `deploy` skipped on the PR as designed. **Step 4:** ruleset `main-protection` active (no bypass, 8 required checks, merge commits only); PR #1 merged → first CI deploy. Next: Break it, then Reflect. Choices: full PR checks, deploy nothing on PR (0036); fixture = real pipeline on a tiny raw hour + edge-case rows with assertions (0037); `:<sha>` pinned, CI apply of `platform` on main via OIDC, `ignore_changes` on schedule state (0038); ruleset no bypass, merge commits, AWS = only cloud env (0039).
+  Topic map: 1 pyramid → 2 PR checks → 3 dbt fixture dataset → 4 deployment (images, Terraform, OIDC) → 5 branch
+  protection + dev/prod. Hook: a push to `main` builds `:latest` and the cloud tasks pull `:latest` → untested code
+  reaches prod at the next run. To do in M8: drop the deleted `m7-cloud` from `images.yml` triggers; Node 20 action
+  bumps; ARM images (optional).
+- **Module 7: complete 2027-01-01** (merged `--no-ff`), except the costs.md carry-over below.
 - **AWS account:** new sign-up type (Builder ID, projects, no root user), **free plan**: $100 credits, 6 months, AWS
   cannot charge. Region fixed to `eu-west-2`. ⏰ **Decide upgrade-or-leave before ~mid-June 2027** (plan ends ~end
   of June 2027; then 90 days before deletion).
-- **Last session:** 2027-01-01 (Break it, run unattended by the agent)
+- **Last session:** 2027-01-01 (M7 Break it + Reflect + merge; M8 started)
 - **Built 2026-12-30:** Terraform 1.17.3 + AWS provider 6.75 (`~/.local/bin`, plugin cache `~/.terraform.d`).
   `infra/bootstrap` applied (state bucket, $10 budget before credits, $7 SNS kill-switch trigger, email confirmed);
   `infra/data` applied (data bucket, write-once raw policy tested, Glue dbs bronze/silver/gold/dq). Glue spike PASS

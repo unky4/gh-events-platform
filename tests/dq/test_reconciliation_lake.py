@@ -1,7 +1,7 @@
 """The reconciliation on a tiny real lake: raw → bronze → silver, then damage it and see what the recount says."""
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -19,7 +19,9 @@ def table(spark):
 
 def built(sl):
     sl.lake.land_events(H, 5)
-    sl.lake.land(H + timedelta(hours=1), [event(50 + i, H + timedelta(hours=1, minutes=i)) for i in range(4)] + ["not json"])
+    sl.lake.land(
+        H + timedelta(hours=1), [event(50 + i, H + timedelta(hours=1, minutes=i)) for i in range(4)] + ["not json"]
+    )
     sl.lake.land(H + timedelta(hours=2), [], status=Status.MISSING)
     sl.bronze([H, H + timedelta(hours=1)])
     assert sl.run()["outcome"] == "published"
@@ -92,7 +94,9 @@ def test_gold_built_from_an_older_silver_day_is_reported(sl, spark):
     built(sl)
     gold = f"local.g_{uuid.uuid4().hex[:8]}.int_event_type_daily"
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {gold.rsplit('.', 1)[0]}")
-    spark.sql(f"CREATE TABLE {gold} (day DATE, event_type STRING, n_events BIGINT, bronze_input_hash STRING) USING iceberg")
+    spark.sql(
+        f"CREATE TABLE {gold} (day DATE, event_type STRING, n_events BIGINT, bronze_input_hash STRING) USING iceberg"
+    )
     assert rec.gold_stale_days(spark, sl.silver, gold, [DAY]) == [DAY]  # gold never built that day
     h = spark.sql(f"SELECT min(_bronze_input_hash) FROM {sl.silver.table('events')}").first()[0]
     spark.sql(f"INSERT INTO {gold} VALUES (DATE'{DAY}', 'PushEvent', 9, '{h}')")
@@ -102,9 +106,11 @@ def test_gold_built_from_an_older_silver_day_is_reported(sl, spark):
 def test_cross_day_duplicate_ids_are_counted(sl, spark):
     built(sl)
     t = sl.silver.table("events")
-    spark.sql(f"INSERT INTO {t} SELECT event_id, event_type, created_at + INTERVAL 1 DAY, actor_id, actor_login, "
-              f"repo_id, repo_name, org_id, org_login, is_public, _source_hour, _source_line, _source_sha256, "
-              f"_bronze_input_hash FROM {t} WHERE event_id = 1001")
+    spark.sql(
+        f"INSERT INTO {t} SELECT event_id, event_type, created_at + INTERVAL 1 DAY, actor_id, actor_login, "
+        f"repo_id, repo_name, org_id, org_login, is_public, _source_hour, _source_line, _source_sha256, "
+        f"_bronze_input_hash FROM {t} WHERE event_id = 1001"
+    )
     assert rec.cross_day_duplicates(spark, sl.silver) == (1, [1001])
 
 
@@ -124,7 +130,7 @@ def test_a_manual_delete_is_found_from_the_commit_history(sl, table):
     the day it touched."""
     built(sl)
     recount(sl, table)
-    since = datetime.now(timezone.utc)
+    since = datetime.now(UTC)
     assert rec.changed_days_from_commits(sl.spark, sl.silver, since) == set()
     sl.spark.sql(f"DELETE FROM {sl.silver.table('events')} WHERE event_id = 1001")
     assert rec.changed_days_from_commits(sl.spark, sl.silver, since) == {DAY}

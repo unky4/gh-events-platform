@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -15,7 +15,7 @@ from gh_events.ingest.storage import LocalStorage, S3Storage
 
 
 def utc(y, m, d, h=0, minute=0):
-    return datetime(y, m, d, h, minute, tzinfo=timezone.utc)
+    return datetime(y, m, d, h, minute, tzinfo=UTC)
 
 
 def make_gz(n_lines: int = 3) -> bytes:
@@ -50,7 +50,9 @@ class FakeFetch:
             dest.write_bytes(reply.body)
         return FetchResult(
             status=reply.status,
-            content_length=reply.length if reply.length is not None else (len(reply.body) if reply.status == 200 else None),
+            content_length=reply.length
+            if reply.length is not None
+            else (len(reply.body) if reply.status == 200 else None),
             bytes_written=len(reply.body),
             error=reply.error,
             retry_after=reply.retry_after,
@@ -73,7 +75,6 @@ def storage(request, tmp_path):
         s3 = S3Storage("s3://test-bucket/lake", client=client)
         s3._tmp_dir = tmp_path / "s3-tmp"
         yield s3
-
 
 
 @pytest.fixture(autouse=True)

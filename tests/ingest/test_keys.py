@@ -1,6 +1,6 @@
 """Tests for keys.py: the layout decided in ADR-0002 and ADR-0003."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -8,7 +8,7 @@ from gh_events.ingest import keys
 
 
 def utc(y, m, d, h):
-    return datetime(y, m, d, h, tzinfo=timezone.utc)
+    return datetime(y, m, d, h, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -57,7 +57,7 @@ def test_other_timezones_are_converted_to_utc():
     "bad",
     [
         datetime(2024, 3, 14, 5),  # naive: which timezone?
-        datetime(2024, 3, 14, 5, 30, tzinfo=timezone.utc),  # not the start of an hour
+        datetime(2024, 3, 14, 5, 30, tzinfo=UTC),  # not the start of an hour
     ],
 )
 def test_ambiguous_hours_are_rejected(bad):

@@ -1,11 +1,11 @@
 """The lake-daily task's decisions (ADR-0031): which gold range, freshness, serving clean-up."""
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from gh_events.cloud import dbt_args, old_serving_runs, plan_gold, stale_raw
 
-NOW = datetime(2026, 12, 30, 2, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 30, 2, 30, tzinfo=UTC)
 HISTORY = timedelta(days=7)
 
 
@@ -16,8 +16,10 @@ def test_gold_never_built_is_a_plain_build():
 def test_changed_days_become_one_inclusive_range():
     plan = plan_gold(NOW - timedelta(days=1), {date(2026, 12, 27), date(2026, 12, 29)}, NOW, HISTORY)
     assert plan == {"mode": "range", "start": "2026-12-27", "end": "2026-12-29"}
-    assert json.loads(dbt_args(plan)[dbt_args(plan).index("--vars") + 1]) == {"start_day": "2026-12-27",
-                                                                            "end_day": "2026-12-29"}
+    assert json.loads(dbt_args(plan)[dbt_args(plan).index("--vars") + 1]) == {
+        "start_day": "2026-12-27",
+        "end_day": "2026-12-29",
+    }
 
 
 def test_nothing_changed_falls_back_to_the_lookback():
@@ -36,8 +38,8 @@ def test_unit_tests_never_run_in_the_cloud():
 
 
 def test_freshness():
-    assert stale_raw(datetime(2026, 12, 30, 0, tzinfo=timezone.utc), NOW) is None  # published ~01:00, 1.5 h ago
-    assert "old" in stale_raw(datetime(2026, 12, 29, 20, tzinfo=timezone.utc), NOW)
+    assert stale_raw(datetime(2026, 12, 30, 0, tzinfo=UTC), NOW) is None  # published ~01:00, 1.5 h ago
+    assert "old" in stale_raw(datetime(2026, 12, 29, 20, tzinfo=UTC), NOW)
     assert stale_raw(None, NOW) == "no raw hour has been ingested yet"
 
 

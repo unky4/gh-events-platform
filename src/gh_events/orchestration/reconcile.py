@@ -13,22 +13,34 @@ Reported in that order (raw, bronze, silver), so downstream records are never ol
 Nothing here reads or writes data in the lake; it only tells Dagster what is already there.
 """
 
-
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import dagster as dg
 
 from gh_events.ingest import planner
 from gh_events.ingest.models import ManifestRecord, Status
-from gh_events.orchestration.assets import BRONZE, RAW, SILVER, SILVER_KEYS, TERMINAL, _metadata, hour_key, hour_of, hours_of_day
+from gh_events.orchestration.assets import (
+    BRONZE,
+    RAW,
+    SILVER,
+    SILVER_KEYS,
+    TERMINAL,
+    _metadata,
+    hour_key,
+    hour_of,
+    hours_of_day,
+)
 from gh_events.orchestration.resources import Lake, SparkSession
 
 
 def _report(instance: dg.DagsterInstance, key: dg.AssetKey, partitions: dict[str, dict]) -> None:
     for partition, metadata in sorted(partitions.items()):
-        instance.report_runless_asset_event(dg.AssetMaterialization(
-            asset_key=key, partition=partition, metadata={**metadata, "reported_by": "reconcile"}))
+        instance.report_runless_asset_event(
+            dg.AssetMaterialization(
+                asset_key=key, partition=partition, metadata={**metadata, "reported_by": "reconcile"}
+            )
+        )
 
 
 def _observe_not_terminal(instance: dg.DagsterInstance, records: dict[str, ManifestRecord]) -> None:
@@ -36,8 +48,11 @@ def _observe_not_terminal(instance: dg.DagsterInstance, records: dict[str, Manif
     partition, so the change is recorded as an observation; the raw sensor reads it and asks for the hour again."""
     for partition, r in sorted(records.items()):
         if _latest_observed_status(instance, partition) != str(r.status):
-            instance.report_runless_asset_event(dg.AssetObservation(
-                asset_key=RAW, partition=partition, metadata={**_metadata(r), "reported_by": "reconcile"}))
+            instance.report_runless_asset_event(
+                dg.AssetObservation(
+                    asset_key=RAW, partition=partition, metadata={**_metadata(r), "reported_by": "reconcile"}
+                )
+            )
 
 
 def _latest_observed_status(instance: dg.DagsterInstance, partition: str) -> str | None:
@@ -68,8 +83,9 @@ def complete_bronze_days(records: dict[datetime, ManifestRecord], in_bronze: dic
     days = set()
     for day, items in by_day.items():
         recs = {h: r for h, r in items}
-        if all(h in recs and recs[h].status in TERMINAL for h in hours_of_day(day)) and \
-                all(in_bronze.get(h) == r.sha256 for h, r in recs.items() if r.status is Status.DONE):
+        if all(h in recs and recs[h].status in TERMINAL for h in hours_of_day(day)) and all(
+            in_bronze.get(h) == r.sha256 for h, r in recs.items() if r.status is Status.DONE
+        ):
             days.add(day)
     return days
 
@@ -86,13 +102,22 @@ def _latest_by_partition(instance: dg.DagsterInstance, key: dg.AssetKey) -> dict
         cursor = page.cursor
 
 
-def reconcile(instance: dg.DagsterInstance, lake: Lake, spark=None, full: bool = False,
-              valid_hours: set[str] | None = None, valid_days: set[str] | None = None, log=None) -> dict:
+def reconcile(
+    instance: dg.DagsterInstance,
+    lake: Lake,
+    spark=None,
+    full: bool = False,
+    valid_hours: set[str] | None = None,
+    valid_days: set[str] | None = None,
+    log=None,
+) -> dict:
     """Mirror the lake's state into Dagster. ``spark``: a session (None skips bronze and silver)."""
     say = log.info if log else (lambda *_: None)
     records = planner.load_records(lake.storage())
     recorded = instance.get_materialized_partitions(RAW)
-    report, wipe = raw_changes(records, recorded, valid_hours if valid_hours is not None else {hour_key(h) for h in records})
+    report, wipe = raw_changes(
+        records, recorded, valid_hours if valid_hours is not None else {hour_key(h) for h in records}
+    )
     _report(instance, RAW, report)
     _observe_not_terminal(instance, {k: records[hour_of(k)] for k in wipe if hour_of(k) in records})
     say(f"raw: {len(report)} hour(s) reported, {len(wipe)} no longer terminal: {', '.join(wipe[:10])}")
@@ -101,26 +126,36 @@ def reconcile(instance: dg.DagsterInstance, lake: Lake, spark=None, full: bool =
         return result
 
     silver = lake.silver()
-    runs = spark.sql(f"""
+    runs = (
+        spark.sql(f"""
         SELECT day, outcome, finished_at FROM (
             SELECT day, outcome, finished_at, row_number() OVER (PARTITION BY day ORDER BY finished_at DESC) AS n
-            FROM {silver.table('runs')}) WHERE n = 1 AND outcome = 'published'""").collect() \
-        if spark.catalog.tableExists(silver.table("runs")) else []
-    published = {r["day"].isoformat(): r["finished_at"].replace(tzinfo=timezone.utc).timestamp() for r in runs}
+            FROM {silver.table("runs")}) WHERE n = 1 AND outcome = 'published'""").collect()
+        if spark.catalog.tableExists(silver.table("runs"))
+        else []
+    )
+    published = {r["day"].isoformat(): r["finished_at"].replace(tzinfo=UTC).timestamp() for r in runs}
     keep = (lambda d: d in valid_days) if valid_days is not None else (lambda d: True)
 
     bronze_days = {d for d in published if keep(d)}
     if full and spark.catalog.tableExists(lake.bronze().events):
-        in_bronze = {r["h"].replace(tzinfo=timezone.utc): r["sha"] for r in spark.sql(
-            f"SELECT _source_hour AS h, first(_source_sha256) AS sha FROM {lake.bronze().events} GROUP BY 1").collect()}
+        in_bronze = {
+            r["h"].replace(tzinfo=UTC): r["sha"]
+            for r in spark.sql(
+                f"SELECT _source_hour AS h, first(_source_sha256) AS sha FROM {lake.bronze().events} GROUP BY 1"
+            ).collect()
+        }
         bronze_days |= {d.isoformat() for d in complete_bronze_days(records, in_bronze) if keep(d.isoformat())}
     have_bronze = instance.get_materialized_partitions(BRONZE)
     new_bronze = {d: {} for d in bronze_days if d not in have_bronze}
     _report(instance, BRONZE, new_bronze)
 
     dagster_silver = _latest_by_partition(instance, SILVER)
-    new_silver = {d: {"outcome": "published (outside Dagster)"} for d, finished in published.items()
-                  if keep(d) and dagster_silver.get(d, 0) < finished}
+    new_silver = {
+        d: {"outcome": "published (outside Dagster)"}
+        for d, finished in published.items()
+        if keep(d) and dagster_silver.get(d, 0) < finished
+    }
     for key in SILVER_KEYS:  # every table of the day; events (SILVER) last, as in the real publish
         if key != SILVER:
             _report(instance, key, {d: {} for d in new_silver})
@@ -135,14 +170,25 @@ class ReconcileConfig(dg.Config):
 
 def build_reconcile_job(hourly: dg.PartitionsDefinition, daily: dg.PartitionsDefinition) -> dg.JobDefinition:
     @dg.op(pool="spark", description="Report what the lake already holds to Dagster (no data is read or written).")
-    def reconcile_lake(context: dg.OpExecutionContext, config: ReconcileConfig, lake: Lake, spark: SparkSession) -> None:
+    def reconcile_lake(
+        context: dg.OpExecutionContext, config: ReconcileConfig, lake: Lake, spark: SparkSession
+    ) -> None:
         valid_hours = set(hourly.get_partition_keys())
         valid_days = set(daily.get_partition_keys())
-        reconcile(context.instance, lake, spark.get(), full=config.full, valid_hours=valid_hours,
-                  valid_days=valid_days, log=context.log)
+        reconcile(
+            context.instance,
+            lake,
+            spark.get(),
+            full=config.full,
+            valid_hours=valid_hours,
+            valid_days=valid_days,
+            log=context.log,
+        )
 
-    @dg.job(description="Adopt (full=true) or reconcile the lake's existing state into Dagster.",
-            tags={"dagster/max_runtime": 2 * 3600})
+    @dg.job(
+        description="Adopt (full=true) or reconcile the lake's existing state into Dagster.",
+        tags={"dagster/max_runtime": 2 * 3600},
+    )
     def reconcile_job():
         reconcile_lake()
 
