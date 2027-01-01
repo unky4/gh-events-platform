@@ -62,6 +62,24 @@ test input, like any other test data.
   pipeline job, i.e. split A into two jobs); if `dbt-spark` unit tests prove reliable (move fine-grained logic checks
   there).
 
+## Implementation notes (Build, 2027-01-01)
+
+- **The fixture is code, not a binary file:** `tests/fixtures/gold/events.py` holds the events, with a comment on
+  each case. `build_lake.py` gzips them into raw hours with manifest records, as ingest would, so a diff of the
+  fixture is reviewable and no real GitHub data is committed. Four hours: 2024-03-14 10:00 (v1 payloads);
+  2025-12-31 23:00 and 2026-01-01 00:00 (v2); 2026-02-10 12:00 (v2; it sets Q2's horizon, so December publishes and
+  January is right-censored). 18 lines → 17 events.
+- **Assertions:** five singular dbt tests in `dbt/tests/fixture/`, enabled only by `--vars '{fixture: true}'`. Each
+  is a symmetric difference against the expected rows: AI signals, issue responses (bot vs human), the published
+  Q2 months, the SCD2 versions and bot flags, dedup and the day boundary.
+- **Proven to catch a break:** with the `[bot]` login rule removed from `is_bot`, dim_actor still built and its
+  generic tests passed, but `fixture_dimensions` failed.
+- **dbt unit tests do work on `dbt-spark`** (three already existed). dbt runs a unit test before its model, and a
+  unit test of an incremental model reads the model's table, which a fresh lake doesn't have. So CI runs
+  `dbt build --exclude-resource-type unit_test`, then `dbt test --resource-type unit_test`.
+- **Measured locally:** about 3 minutes for the whole chain (pipeline + 54 dbt nodes + 3 unit tests), with a 2 GB
+  driver and 2 shuffle partitions (`GH_DBT_DRIVER_MEMORY`, `GH_DBT_SHUFFLE_PARTITIONS`; prod defaults unchanged).
+
 ## How I'd explain this in an interview
 
 "CI builds a tiny lake from one committed raw hour by running my real ingest, bronze and silver code, then runs the

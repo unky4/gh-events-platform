@@ -13,7 +13,7 @@ gh_gold:
       threads: 1
       server_side_parameters:
         spark.master: "local[6,4]"  # [threads,task attempts]: local mode retries nothing otherwise
-        spark.driver.memory: "12g"
+        spark.driver.memory: "{{ env_var('GH_DBT_DRIVER_MEMORY', '12g') }}"
         spark.jars.packages: "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,org.xerial:sqlite-jdbc:3.49.1.0"
         spark.sql.extensions: "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
         spark.sql.catalog.local: "org.apache.iceberg.spark.SparkCatalog"
@@ -26,7 +26,7 @@ gh_gold:
         spark.sql.session.timeZone: "UTC"
         spark.driver.extraJavaOptions: "-Duser.timezone=UTC"
         spark.local.dir: "{{ env_var('GH_SPARK_TMP') }}"
-        spark.sql.shuffle.partitions: "48"
+        spark.sql.shuffle.partitions: "{{ env_var('GH_DBT_SHUFFLE_PARTITIONS', '48') }}"
         spark.ui.enabled: "false"
         # No progress bar: it is printed into dbt's stdout, in front of dbt's JSON event lines, and dagster-dbt
         # then can't parse those lines and silently drops the models' materialisations (found in Module 5).

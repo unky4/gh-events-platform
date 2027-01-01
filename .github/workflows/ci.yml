@@ -67,6 +67,34 @@ jobs:
         env:
           TZ: UTC
 
+  gold:
+    # ADR-0037: a tiny lake from hand-made raw hours through the real pipeline, then dbt: models, data tests, the
+    # fixture assertions (dbt/tests/fixture) and the unit tests. A model that builds but answers wrongly fails here.
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.ivy2
+            ~/.ivy2.5.2
+          key: ivy-gold-${{ hashFiles('src/gh_events/bronze/spark.py', 'dbt/profiles.yml') }}
+      - run: pip install -e ".[dev,gold]"
+      - run: python -m tests.fixtures.gold.build_lake --root "$RUNNER_TEMP/fixture-lake" --dbt
+        env:
+          TZ: UTC
+
   terraform:
     runs-on: ubuntu-latest
     steps:
