@@ -114,6 +114,17 @@ credentials that expire in about an hour.
   re-enables, with your own login, not the CI role.
 - **GitHub settings:** the variables `TF_STATE_BUCKET` and `AWS_DEPLOY_ROLE_ARN`, and the secret `ALERT_EMAIL` (set
   by the learner).
+- **First CI deploy (PR #1 merge, `941baec`, 2027-01-01):** refused at the OIDC step. This repo sends **immutable
+  subjects**, with owner and repo ids: `repo:unky4@10577751/gh-events-platform@1504049542:ref:refs/heads/main`.
+  The trust policy expected the name-only form, and its exact match did its job.
+  - Fix: trust the id-based subject (`github_subject_repo`). That is stricter: a deleted and re-created repo with the
+    same name can't match.
+  - Recovered by the rollback path itself: apply bootstrap, then re-run the failed deploy job.
+  - Result: task definitions revision 4 on `:941baec…`; the schedules stayed ENABLED (`ignore_changes` held).
+- **Reproducible Lambda zip:** CI re-uploaded the unchanged guard Lambda. The laptop SSD reports every file as 777,
+  while git and CI use 644, and `archive_file` stores the mode in the zip. So the same code gave two hashes.
+  `output_file_mode = "0644"` makes the zip byte-identical everywhere. Afterwards a laptop plan shows no changes
+  against what CI deployed.
 
 ## How I'd explain this in an interview
 

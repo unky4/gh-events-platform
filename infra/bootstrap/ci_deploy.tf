@@ -27,11 +27,12 @@ data "aws_iam_policy_document" "deploy_trust" {
       variable = "token.actions.githubusercontent.com:aud"
       values   = ["sts.amazonaws.com"]
     }
-    # Exact match, no wildcard: a PR, a fork, another branch or another repo gets a different subject.
+    # Exact match, no wildcard: a PR, a fork, another branch or another repo gets a different subject. Immutable form
+    # (ids, not only names): found when the first CI deploy was refused with the name-only subject.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+      values   = ["repo:${var.github_subject_repo}:ref:refs/heads/main"]
     }
   }
 }
