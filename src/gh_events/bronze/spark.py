@@ -13,6 +13,7 @@ The jars are downloaded once by Spark (Ivy cache in ~/.ivy2) and are pinned here
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -46,6 +47,17 @@ def catalog_type() -> str:
     return kind
 
 
+TASK_MAX_FAILURES = 4  # as on a cluster (spark.task.maxFailures' default)
+
+
+def with_task_retries(master: str, max_failures: int = TASK_MAX_FAILURES) -> str:
+    """``local[N]`` → ``local[N,F]``. Local mode ignores ``spark.task.maxFailures`` and gives each task one attempt, so
+    a single transient S3 error (a "Connection reset" mid-read) killed a whole cloud run (Break it, Module 7). The
+    ``[threads,maxFailures]`` form is how local mode is told to retry. Other masters pass through unchanged."""
+    m = re.fullmatch(r"local\[([^,\]]+)\]", master)
+    return f"local[{m.group(1)},{max_failures}]" if m else master
+
+
 def build_session(lakehouse: str | Path, master: str = "local[*]", driver_memory: str = "16g",
                   shuffle_partitions: int | None = None, app: str = "gh-bronze",
                   local_dir: Path | None = None, catalog_v1: bool = False) -> SparkSession:
@@ -72,7 +84,7 @@ def build_session(lakehouse: str | Path, master: str = "local[*]", driver_memory
         (lakehouse / "warehouse").mkdir(exist_ok=True)
         warehouse = f"file://{lakehouse / 'warehouse'}"
     builder = (
-        SparkSession.builder.master(master).appName(app)
+        SparkSession.builder.master(with_task_retries(master)).appName(app)
         .config("spark.jars.packages", ",".join(PACKAGES[kind]))
         .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
         .config(f"spark.sql.catalog.{CATALOG}", "org.apache.iceberg.spark.SparkCatalog")
