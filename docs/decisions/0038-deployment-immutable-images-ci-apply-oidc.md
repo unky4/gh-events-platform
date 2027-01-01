@@ -92,6 +92,29 @@ credentials that expire in about an hour.
 - **When we would revisit this:** a second contributor (→ plan on PR, and digest pinning); more environments
   (ADR-0039).
 
+## Implementation notes (Build, 2027-01-01)
+
+- **Applied from the laptop on 2027-01-01:**
+  - bootstrap: OIDC provider, `gh-events-ci-deploy` role and its policy (`infra/bootstrap/ci_deploy.tf`);
+  - platform, one last time: task definitions revision 3 pinned to `:828d747…` (the image that was `:latest`),
+    schedule state ignored, guard Lambda reformatted only. A fresh plan then showed no changes, and both schedules
+    stayed ENABLED.
+- **Task definitions have `create_before_destroy`.** A new image is a new revision; it is registered before the old
+  one is deregistered, so a schedule firing mid-deploy always finds an active revision.
+- **One workflow, `build-deploy` (`deploy.yml`, was `images.yml`).** On a PR it builds both images. On `main` it
+  pushes `:<sha>` and then deploys. So the image always exists before Terraform points at it, and every merge deploys,
+  including ones that don't touch the code (the old path filter would have left `:<sha>` unbuilt).
+- **The role's permissions were checked with the IAM policy simulator** before the first CI run. Every action tested
+  was allowed; self-modification, writing the data state and other Lambdas/task definitions were denied.
+  - Finding: the simulator first showed `explicitDeny` from **AWS Organizations**. The new account type has a
+    region guardrail (SCP), and the simulator sends no region unless asked. With `aws:RequestedRegion = eu-west-2`
+    everything resolved as designed. The SCP is also a free extra lock: even a compromised role can't create
+    resources outside London.
+- **Resume after the kill switch:** `scripts/resume_schedules.py`. It only shows the state by default; `--enable`
+  re-enables, with your own login, not the CI role.
+- **GitHub settings:** the variables `TF_STATE_BUCKET` and `AWS_DEPLOY_ROLE_ARN`, and the secret `ALERT_EMAIL` (set
+  by the learner).
+
 ## How I'd explain this in an interview
 
 "Images are tagged with the commit SHA and Terraform pins that tag, so I always know which code a task ran, and

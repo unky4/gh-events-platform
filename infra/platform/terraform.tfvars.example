@@ -2,3 +2,6 @@
 state_bucket = "gh-events-tfstate-<account-id>"   # bootstrap output
 alert_email  = "you@example.com"
 # schedules_enabled = true   # only after the images exist and a manual run passed
+# Images pinned by commit (ADR-0038). CI passes the merged commit's SHA; a laptop plan uses the one that's live.
+raw_image  = "ghcr.io/unky4/gh-events-raw:<sha>"
+lake_image = "ghcr.io/unky4/gh-events-lake:<sha>"

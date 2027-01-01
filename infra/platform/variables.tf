@@ -9,26 +9,25 @@ variable "state_bucket" {
 }
 
 variable "alert_email" {
-  description = "Where job-failure alerts go. Personal: terraform.tfvars only (git-ignored)."
+  description = "Where job-failure alerts go. Personal: terraform.tfvars locally, the ALERT_EMAIL secret in CI."
   type        = string
+  sensitive   = true # CI logs are public (ADR-0038)
 }
 
 variable "schedules_enabled" {
-  description = "Off until the images exist and the first manual run passed. The kill switch turns them off too; re-enable with apply."
+  description = "State at creation only: afterwards Terraform ignores it (ADR-0038). Resume after the kill switch with scripts/resume_schedules.py."
   type        = bool
   default     = false
 }
 
 variable "raw_image" {
-  description = "Slim ingest image (ADR-0031), public on GHCR."
+  description = "Slim ingest image pinned by commit (ADR-0031, ADR-0038): ghcr.io/unky4/gh-events-raw:<sha>. CI passes the merged SHA."
   type        = string
-  default     = "ghcr.io/unky4/gh-events-raw:latest"
 }
 
 variable "lake_image" {
-  description = "Spark + dbt image (ADR-0031), public on GHCR."
+  description = "Spark + dbt image pinned by commit (ADR-0031, ADR-0038): ghcr.io/unky4/gh-events-lake:<sha>. CI passes the merged SHA."
   type        = string
-  default     = "ghcr.io/unky4/gh-events-lake:latest"
 }
 
 variable "cloud_since" {
