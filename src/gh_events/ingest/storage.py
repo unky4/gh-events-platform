@@ -13,8 +13,8 @@ import tempfile
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import timedelta
 from contextlib import AbstractContextManager, contextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
@@ -168,7 +168,7 @@ class S3Storage:
     def __init__(self, root: str, client=None):
         if not is_s3(root):
             raise ValueError(f"not an s3:// root: {root!r}")
-        bucket, _, prefix = root[len("s3://"):].partition("/")
+        bucket, _, prefix = root[len("s3://") :].partition("/")
         self.bucket, self.prefix = bucket, prefix.strip("/")
         if client is None:
             import boto3  # only the cloud needs it
@@ -181,7 +181,7 @@ class S3Storage:
         return f"{self.prefix}/{key}" if self.prefix else key
 
     def _rel(self, full: str) -> str:
-        return full[len(self.prefix) + 1:] if self.prefix else full
+        return full[len(self.prefix) + 1 :] if self.prefix else full
 
     def _missing(self, e) -> bool:
         return e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound")
@@ -246,8 +246,12 @@ class S3Storage:
         from botocore.exceptions import ClientError
 
         try:
-            self.s3.copy_object(Bucket=self.bucket, Key=self._key(dest_key), IfNoneMatch="*",
-                                CopySource={"Bucket": self.bucket, "Key": self._key(key)})
+            self.s3.copy_object(
+                Bucket=self.bucket,
+                Key=self._key(dest_key),
+                IfNoneMatch="*",
+                CopySource={"Bucket": self.bucket, "Key": self._key(key)},
+            )
         except ClientError as e:
             if e.response.get("Error", {}).get("Code") in ("PreconditionFailed", "412"):
                 raise AlreadyExistsError(dest_key) from e
@@ -257,7 +261,7 @@ class S3Storage:
     def delete_keys(self, keys: list[str]) -> None:
         """For mutable outputs only (old serving exports); job roles can't delete raw anyway (ADR-0032)."""
         for i in range(0, len(keys), 1000):
-            batch = [{"Key": self._key(k)} for k in keys[i:i + 1000]]
+            batch = [{"Key": self._key(k)} for k in keys[i : i + 1000]]
             self.s3.delete_objects(Bucket=self.bucket, Delete={"Objects": batch, "Quiet": True})
 
     def sweep_stale_temp(self, older_than: timedelta) -> int:

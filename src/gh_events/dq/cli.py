@@ -16,7 +16,7 @@ import argparse
 import logging
 import os
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from gh_events.bronze.cli import DEFAULT_SPARK_TMP
@@ -27,7 +27,7 @@ from gh_events.ingest.storage import is_s3, join, open_storage
 
 
 def hours_of_day(day: date) -> list[datetime]:
-    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
     return [start + i * timedelta(hours=1) for i in range(24)]
 
 
@@ -63,7 +63,9 @@ def cmd_volume(root: str, day: date) -> int:
         print(f"  {h:%Y-%m-%dT%H}  {v.status:7s} {v.message}")
     for v in (volume.daily(day, total_of), volume.long_term(day, total_of)):
         print(f"  {v.check:17s} {v.status:7s} {v.message}")
-    change = volume.long_term_change(volume.long_term(day, total_of), volume.long_term(day - timedelta(days=1), total_of))
+    change = volume.long_term_change(
+        volume.long_term(day, total_of), volume.long_term(day - timedelta(days=1), total_of)
+    )
     if change:
         print(f"  long-term state {change} on {day} (this is when an alert fires)")
     return 0
@@ -85,7 +87,9 @@ def cmd_reconcile(spark, root: str, days: list[date] | None, full: bool) -> int:
     for p in r.problems[:30]:
         print(f"  {p}")
     if r.repair_days:
-        print(f"rebuild once (outside Dagster): gh-bronze rebuild + gh-silver build --force for {', '.join(r.repair_days)}")
+        print(
+            f"rebuild once (outside Dagster): gh-bronze rebuild + gh-silver build --force for {', '.join(r.repair_days)}"
+        )
     gold = f"local.{os.environ.get('GH_DBT_SCHEMA', 'gold')}.int_event_type_daily"
     stale = reconciliation.gold_stale_days(spark, silver, gold, days)
     if not reconciliation.table_exists(spark, gold):
@@ -96,7 +100,10 @@ def cmd_reconcile(spark, root: str, days: list[date] | None, full: bool) -> int:
         print("gold: every day built from silver's current input")
     if full:
         n, sample = reconciliation.cross_day_duplicates(spark, silver)
-        print(f"event ids on more than one silver day: {n:,}" + (f" (e.g. {', '.join(map(str, sample[:5]))})" if n else ""))
+        print(
+            f"event ids on more than one silver day: {n:,}"
+            + (f" (e.g. {', '.join(map(str, sample[:5]))})" if n else "")
+        )
     return 1 if r.problems else 0
 
 
@@ -105,12 +112,15 @@ def cmd_report(spark) -> int:
         print("no reconciliation yet: run gh-dq reconcile")
         return 1
     t = reconciliation.TABLE
-    for row in spark.sql(f"SELECT status, count(*) AS n, min(hour) AS first, max(hour) AS last FROM {t} "
-                         "GROUP BY status ORDER BY n DESC").collect():
+    for row in spark.sql(
+        f"SELECT status, count(*) AS n, min(hour) AS first, max(hour) AS last FROM {t} GROUP BY status ORDER BY n DESC"
+    ).collect():
         print(f"  {row.status:24s} {row.n:>8,}   {row.first:%Y-%m-%dT%H} … {row.last:%Y-%m-%dT%H}")
     print("hours not settled (newest 30):")
-    for row in spark.sql(f"SELECT hour, status, detail FROM {t} WHERE status NOT IN ('ok', 'missing_at_source') "
-                         "ORDER BY hour DESC LIMIT 30").collect():
+    for row in spark.sql(
+        f"SELECT hour, status, detail FROM {t} WHERE status NOT IN ('ok', 'missing_at_source') "
+        "ORDER BY hour DESC LIMIT 30"
+    ).collect():
         print(f"  {row.hour:%Y-%m-%dT%H}  {row.status:24s} {row.detail or ''}")
     return 0
 
@@ -119,15 +129,20 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if not is_s3(args.root):
         args.root = str(Path(args.root).resolve())  # Iceberg locations must be absolute
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
     logging.getLogger("py4j").setLevel(logging.WARNING)
     if args.command == "volume":
         return cmd_volume(args.root, args.day)
     from gh_events.bronze.spark import build_session
 
-    spark = build_session(join(args.root, "lakehouse"), driver_memory=args.driver_memory, app="gh-dq",
-                          local_dir=Path(args.spark_tmp).resolve())
+    spark = build_session(
+        join(args.root, "lakehouse"),
+        driver_memory=args.driver_memory,
+        app="gh-dq",
+        local_dir=Path(args.spark_tmp).resolve(),
+    )
     try:
         if args.command == "reconcile":
             return cmd_reconcile(spark, args.root, None if args.full else _days(args.start, args.end), args.full)

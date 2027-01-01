@@ -42,8 +42,13 @@ class SparkSession(dg.ConfigurableResource):
         if self._session is None:
             from gh_events.bronze.spark import build_session
 
-            self._session = build_session(Path(self.lakehouse), driver_memory=self.driver_memory, app=self.app,
-                                          local_dir=Path(self.local_dir).resolve(), catalog_v1=True)
+            self._session = build_session(
+                Path(self.lakehouse),
+                driver_memory=self.driver_memory,
+                app=self.app,
+                local_dir=Path(self.local_dir).resolve(),
+                catalog_v1=True,
+            )
         return self._session
 
     def teardown_after_execution(self, context) -> None:

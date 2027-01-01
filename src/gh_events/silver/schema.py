@@ -95,13 +95,19 @@ def create_tables(spark, silver: Silver, contract: Contract) -> None:
     props = ", ".join(f"'{k}' = '{v}'" for k, v in TABLE_PROPERTIES.items())
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {CATALOG}.{silver.namespace}")
     for name, cols in data_tables(contract).items():
-        spark.sql(f"CREATE TABLE IF NOT EXISTS {silver.table(name)} ({cols}) USING iceberg "
-                  f"PARTITIONED BY (days(created_at)) TBLPROPERTIES ({props})")
+        spark.sql(
+            f"CREATE TABLE IF NOT EXISTS {silver.table(name)} ({cols}) USING iceberg "
+            f"PARTITIONED BY (days(created_at)) TBLPROPERTIES ({props})"
+        )
         _add_missing_columns(spark, silver.table(name), cols)
-    spark.sql(f"CREATE TABLE IF NOT EXISTS {silver.table('events_quarantine')} ({QUARANTINE}) USING iceberg "
-              f"PARTITIONED BY (days(created_at)) TBLPROPERTIES ({props})")
-    spark.sql(f"CREATE TABLE IF NOT EXISTS {silver.table('payload_paths')} ({PAYLOAD_PATHS}) USING iceberg "
-              f"PARTITIONED BY (day) TBLPROPERTIES ({props})")
+    spark.sql(
+        f"CREATE TABLE IF NOT EXISTS {silver.table('events_quarantine')} ({QUARANTINE}) USING iceberg "
+        f"PARTITIONED BY (days(created_at)) TBLPROPERTIES ({props})"
+    )
+    spark.sql(
+        f"CREATE TABLE IF NOT EXISTS {silver.table('payload_paths')} ({PAYLOAD_PATHS}) USING iceberg "
+        f"PARTITIONED BY (day) TBLPROPERTIES ({props})"
+    )
     for name, cols in (("audit", AUDIT), ("runs", RUNS)):
         spark.sql(f"CREATE TABLE IF NOT EXISTS {silver.table(name)} ({cols}) USING iceberg TBLPROPERTIES ({props})")
     for name in all_tables(contract):  # existing tables get property changes too (idempotent)

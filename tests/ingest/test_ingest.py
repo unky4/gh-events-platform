@@ -4,7 +4,7 @@ import pytest
 
 from gh_events.ingest import keys, policy
 from gh_events.ingest.ingest import ingest_hour, read_record, write_record
-from gh_events.ingest.models import ManifestRecord, Status
+from gh_events.ingest.models import Status
 from gh_events.ingest.storage import AlreadyExistsError
 
 from .conftest import FakeFetch, Reply, make_gz, utc

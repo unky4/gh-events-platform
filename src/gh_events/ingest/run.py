@@ -6,11 +6,11 @@ import logging
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from gh_events.ingest import keys, policy
-from gh_events.ingest.ingest import Fetch, ingest_hour
 from gh_events.ingest.http import fetch_to_file, head_status
+from gh_events.ingest.ingest import Fetch, ingest_hour
 from gh_events.ingest.models import ManifestRecord, Status
 from gh_events.ingest.storage import Storage
 
@@ -23,7 +23,7 @@ HOUR = timedelta(hours=1)
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class CircuitOpenError(RuntimeError):
@@ -63,7 +63,9 @@ class CircuitBreaker:
             log.warning(
                 "%d consecutive missing hours (last: %s), but canary %s answered 200: "
                 "treating it as a real source gap and continuing",
-                self.consecutive_missing, record.hour.isoformat(), url,
+                self.consecutive_missing,
+                record.hour.isoformat(),
+                url,
             )
             self.consecutive_missing = 0
             return
@@ -88,7 +90,9 @@ def missing_ranges(hours: Iterable[datetime]) -> list[tuple[datetime, datetime, 
 
 def log_gaps(hours: Iterable[datetime]) -> None:
     for first, last, n in missing_ranges(hours):
-        log.info("source gap: %s → %s (%d hour%s)", f"{first:%Y-%m-%dT%H}", f"{last:%Y-%m-%dT%H}", n, "" if n == 1 else "s")
+        log.info(
+            "source gap: %s → %s (%d hour%s)", f"{first:%Y-%m-%dT%H}", f"{last:%Y-%m-%dT%H}", n, "" if n == 1 else "s"
+        )
 
 
 def run_hours(

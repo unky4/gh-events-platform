@@ -23,21 +23,26 @@ import os
 import subprocess
 import sys
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 log = logging.getLogger("gh_events.cloud")
 
 GOLD_NAMESPACE = os.environ.get("GH_DBT_SCHEMA", "gold")
 # What the dashboard reads (Module 10 may change the list). Small tables: each run rewrites them whole.
-SERVING_TABLES = ("mart_q1_ai_monthly", "mart_q2_issue_response_monthly", "mart_q3_repo_month",
-                  "fct_repo_daily_activity")
+SERVING_TABLES = (
+    "mart_q1_ai_monthly",
+    "mart_q2_issue_response_monthly",
+    "mart_q3_repo_month",
+    "fct_repo_daily_activity",
+)
 KEEP_SERVING_RUNS = 3
 FRESHNESS_LIMIT = timedelta(hours=3)
 DBT_DIR = Path(os.environ.get("GH_DBT_DIR", Path(__file__).resolve().parents[2] / "dbt"))
 
 
 # --- pure decisions (unit-tested) -----------------------------------------------------------------------------
+
 
 def plan_gold(gold_since: datetime | None, changed: set[date], now: datetime, history: timedelta) -> dict:
     """What dbt should do. ``history``: how far back silver's commit history reaches (snapshot retention)."""
@@ -77,16 +82,22 @@ def old_serving_runs(keys: list[str], table: str, keep: int = KEEP_SERVING_RUNS)
 
 # --- steps ----------------------------------------------------------------------------------------------------
 
+
 def session(silver):
     from gh_events.bronze.spark import build_session
 
-    return build_session(silver.lakehouse, master=os.environ.get("GH_SPARK_MASTER", "local[4]"),
-                         driver_memory=os.environ.get("GH_SPARK_DRIVER_MEMORY", "6g"),
-                         # Spark's default (200), as locally: 16 put a whole healthy day into a few tasks and ran
-                         # the 6 GB driver out of heap on the first cloud backfill.
-                         shuffle_partitions=int(os.environ["GH_SHUFFLE_PARTITIONS"]) if os.environ.get(
-                             "GH_SHUFFLE_PARTITIONS") else None,
-                         app="gh-cloud-daily", local_dir=Path(os.environ.get("GH_SPARK_TMP", "/tmp/spark")))
+    return build_session(
+        silver.lakehouse,
+        master=os.environ.get("GH_SPARK_MASTER", "local[4]"),
+        driver_memory=os.environ.get("GH_SPARK_DRIVER_MEMORY", "6g"),
+        # Spark's default (200), as locally: 16 put a whole healthy day into a few tasks and ran
+        # the 6 GB driver out of heap on the first cloud backfill.
+        shuffle_partitions=int(os.environ["GH_SHUFFLE_PARTITIONS"])
+        if os.environ.get("GH_SHUFFLE_PARTITIONS")
+        else None,
+        app="gh-cloud-daily",
+        local_dir=Path(os.environ.get("GH_SPARK_TMP", "/tmp/spark")),
+    )
 
 
 def stop_spark(spark) -> None:
@@ -120,13 +131,19 @@ def gold_last_commit(spark) -> datetime | None:
     for t in gold_tables(spark):
         row = spark.sql(f"SELECT max(committed_at) AS c FROM local.{GOLD_NAMESPACE}.{t}.snapshots").first()
         if row and row["c"]:
-            latest.append(row["c"].replace(tzinfo=timezone.utc))
+            latest.append(row["c"].replace(tzinfo=UTC))
     return min(latest) if latest else None
 
 
 def run_dbt(plan: dict) -> int:
-    cmd = [str(Path(sys.executable).with_name("dbt")), *dbt_args(plan), "--project-dir", str(DBT_DIR),
-           "--profiles-dir", str(DBT_DIR)]
+    cmd = [
+        str(Path(sys.executable).with_name("dbt")),
+        *dbt_args(plan),
+        "--project-dir",
+        str(DBT_DIR),
+        "--profiles-dir",
+        str(DBT_DIR),
+    ]
     log.info("gold: %s → %s", plan, " ".join(cmd[1:]))
     env = {**os.environ, "DO_NOT_TRACK": "1", "GH_SPARK_TMP": os.environ.get("GH_SPARK_TMP", "/tmp/spark")}
     return subprocess.run(cmd, env=env, check=False).returncode
@@ -142,7 +159,8 @@ def export_serving(spark, storage, root: str, run_id: str) -> list[str]:
             log.warning("serving: %s not built yet, skipped", t)
             continue
         spark.table(f"local.{GOLD_NAMESPACE}.{t}").coalesce(1).write.mode("overwrite").parquet(
-            str(join(root, "serving", t, f"run={run_id}")))
+            str(join(root, "serving", t, f"run={run_id}"))
+        )
         storage.write_bytes(f"serving/{t}/LATEST", f"run={run_id}\n".encode())  # one PUT: the switch is atomic
         old = old_serving_runs(list(storage.list_keys(f"serving/{t}/")), t)
         if old:
@@ -157,10 +175,15 @@ def apply_retention(spark, silver, contract, window, now: datetime) -> list[str]
 
     cutoff = window.retention_cutoff(now)
     keep_from, keep_to = window.healthy_start, window.healthy_end + timedelta(days=1)
-    condition = (f"created_at < timestamp'{cutoff}' AND NOT (created_at >= timestamp'{keep_from}' "
-                 f"AND created_at < timestamp'{keep_to}')")
-    tables = [silver.bronze.events, *(silver.table(t) for t in data_tables(contract)),
-              silver.table("events_quarantine")]
+    condition = (
+        f"created_at < timestamp'{cutoff}' AND NOT (created_at >= timestamp'{keep_from}' "
+        f"AND created_at < timestamp'{keep_to}')"
+    )
+    tables = [
+        silver.bronze.events,
+        *(silver.table(t) for t in data_tables(contract)),
+        silver.table("events_quarantine"),
+    ]
     touched = []
     for t in tables:
         if not table_exists(spark, t):
@@ -220,11 +243,17 @@ def daily(root: str, now: datetime) -> int:
             exported = export_serving(spark, storage, root, f"{now:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}")
             log.info("serving: exported %s", exported)
         else:
-            log.error("serving: not exported (gold ok=%s, DQ problems=%d): the dashboard keeps the last good export",
-                      gold_ok, len(dq.problems))
+            log.error(
+                "serving: not exported (gold ok=%s, DQ problems=%d): the dashboard keeps the last good export",
+                gold_ok,
+                len(dq.problems),
+            )
         touched = apply_retention(spark, silver, load(), window, now)
-        log.info("retention: deleted days before %s (healthy months kept) from %s", window.retention_cutoff(now),
-                 touched or "nothing")
+        log.info(
+            "retention: deleted days before %s (healthy months kept) from %s",
+            window.retention_cutoff(now),
+            touched or "nothing",
+        )
     finally:
         stop_spark(spark)
 
@@ -244,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     if not root:
         log.error("GH_EVENTS_ROOT is not set")
         return 2
-    return daily(root, datetime.now(timezone.utc))
+    return daily(root, datetime.now(UTC))
 
 
 if __name__ == "__main__":

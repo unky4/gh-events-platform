@@ -44,12 +44,18 @@ def test_input_hours_and_completeness_ignore_hours_the_source_never_published():
 
 
 def test_day_is_built_once_its_last_input_hour_is_in_bronze_and_matches_a_plain_build(sl, monkeypatch):
-    land_in_order(sl, [
-        (D22, [push_v1(1, D22)]),
-        (D23, [push_v1(2, D23)]),
-        (N00, [push_v1(3, N00), push_v1(4, D23 + timedelta(minutes=59))]),  # a stray event of day D in the next file
-        (N01, [push_v1(5, N01)]),
-    ])
+    land_in_order(
+        sl,
+        [
+            (D22, [push_v1(1, D22)]),
+            (D23, [push_v1(2, D23)]),
+            (
+                N00,
+                [push_v1(3, N00), push_v1(4, D23 + timedelta(minutes=59))],
+            ),  # a stray event of day D in the next file
+            (N01, [push_v1(5, N01)]),
+        ],
+    )
     sl.lake.land(utc(2024, 3, 14, 3), [], status=Status.MISSING)  # a source gap doesn't hold the day back
     f, built, spy = follower(sl)
     monkeypatch.setattr(build, "run_day", spy)

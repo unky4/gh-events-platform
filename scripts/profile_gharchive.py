@@ -25,11 +25,12 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import IO, Iterator
+from typing import IO
 
 BASE_URL = "https://data.gharchive.org"
 USER_AGENT = "data-profiler/0.1"  # generic; the server rejects Python's default user agent
@@ -45,7 +46,7 @@ def parse_hour_id(hour_id: str) -> datetime:
     if not m:
         raise ValueError(f"not an hour id (YYYY-MM-DD-H): {hour_id!r}")
     y, mo, d, h = map(int, m.groups())
-    return datetime(y, mo, d, h, tzinfo=timezone.utc)
+    return datetime(y, mo, d, h, tzinfo=UTC)
 
 
 def hour_id(ts: datetime) -> str:
@@ -129,8 +130,7 @@ class Profile:
             "types": dict(self.types.most_common()),
             "envelope_keysets": {",".join(k): n for k, n in self.envelope_keysets.most_common(top)},
             "payload_keysets": {
-                t: {",".join(k): n for k, n in c.most_common(top)}
-                for t, c in sorted(self.payload_keysets.items())
+                t: {",".join(k): n for k, n in c.most_common(top)} for t, c in sorted(self.payload_keysets.items())
             },
             "created_at_minus_file_hour_minutes": dict(sorted(self.offset_minutes.items())),
         }
@@ -196,9 +196,11 @@ def profile_source(source: str) -> Profile:
 def print_report(p: Profile, top: int) -> None:
     events = sum(p.types.values())
     print(f"\n=== {p.source}  (file hour: {p.file_hour or 'unknown'})")
-    print(f"lines={p.lines:,}  events={events:,}  parse_errors={p.parse_errors}  "
-          f"distinct_ids={p.distinct_ids:,}  bot_events={p.bot_events:,} "
-          f"({100 * p.bot_events / max(events, 1):.0f}%)")
+    print(
+        f"lines={p.lines:,}  events={events:,}  parse_errors={p.parse_errors}  "
+        f"distinct_ids={p.distinct_ids:,}  bot_events={p.bot_events:,} "
+        f"({100 * p.bot_events / max(events, 1):.0f}%)"
+    )
     for err in p.first_errors:
         print(f"  parse error: {err}")
     print("event types:")
@@ -213,8 +215,10 @@ def print_report(p: Profile, top: int) -> None:
             print(f"  {t:32s} {n:>9,}  {', '.join(k)}")
     if p.offset_minutes:
         inside = sum(n for m, n in p.offset_minutes.items() if 0 <= m < 60)
-        print(f"created_at minus file hour: min={min(p.offset_minutes)} min, "
-              f"max={max(p.offset_minutes)} min, inside the hour={100 * inside / events:.2f}%")
+        print(
+            f"created_at minus file hour: min={min(p.offset_minutes)} min, "
+            f"max={max(p.offset_minutes)} min, inside the hour={100 * inside / events:.2f}%"
+        )
 
 
 def cmd_profile(args: argparse.Namespace) -> None:
@@ -238,8 +242,14 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("hours", nargs="*", help="hour ids, e.g. 2024-06-10-15")
     s.add_argument("--sample", nargs=2, metavar=("START", "END"), help="months YYYY-MM to sample")
     s.add_argument("--day", type=int, default=15, help="day of month for --sample (default 15)")
-    s.add_argument("--hours", dest="sample_hours", type=int, nargs="+", default=[3, 15],
-                   help="UTC hours for --sample (default 3 15)")
+    s.add_argument(
+        "--hours",
+        dest="sample_hours",
+        type=int,
+        nargs="+",
+        default=[3, 15],
+        help="UTC hours for --sample (default 3 15)",
+    )
     s.add_argument("--workers", type=int, default=8)
     s.set_defaults(func=cmd_sizes)
 

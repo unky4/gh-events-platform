@@ -17,13 +17,13 @@ import logging
 import os
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
+from gh_events.cloud_window import CloudWindow, OutsideCloudWindow
 from gh_events.ingest import keys, planner
 from gh_events.ingest.ingest import read_record, write_record
 from gh_events.ingest.models import Status
 from gh_events.ingest.run import CircuitOpenError, run_hours, utc_now
-from gh_events.cloud_window import CloudWindow, OutsideCloudWindow
 from gh_events.ingest.storage import Storage, is_s3, open_storage
 from gh_events.ingest.validate import ValidationError, validate_stream
 
@@ -35,7 +35,7 @@ def parse_hour(text: str) -> datetime:
     """``2024-03-14T05`` (or any ISO form) as a UTC hour. Naive input is taken as UTC."""
     t = datetime.fromisoformat(text if len(text) > 13 else text + ":00")
     if t.tzinfo is None:
-        t = t.replace(tzinfo=timezone.utc)
+        t = t.replace(tzinfo=UTC)
     return keys.to_hour(t)
 
 
@@ -80,9 +80,15 @@ def cmd_quarantine(storage: Storage, hour: datetime) -> int:
     storage.move_once(keys.raw_key(hour), dest)
     write_record(
         storage,
-        record.evolve(status=Status.LOST, last_error=f"quarantined to {dest}: {record.last_error}", last_checked_at=now),
+        record.evolve(
+            status=Status.LOST, last_error=f"quarantined to {dest}: {record.last_error}", last_checked_at=now
+        ),
     )
-    verify = "its sha256 will be compared with " + record.sha256[:12] if record.sha256 else "no earlier sha256 to verify against"
+    verify = (
+        "its sha256 will be compared with " + record.sha256[:12]
+        if record.sha256
+        else "no earlier sha256 to verify against"
+    )
     print(f"moved to {dest}; marked lost. The next run re-downloads it ({verify}).")
     return 0
 

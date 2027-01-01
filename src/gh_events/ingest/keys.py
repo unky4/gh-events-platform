@@ -9,7 +9,7 @@ re-run of the same hour always targets the same key.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 SOURCE_BASE_URL = "https://data.gharchive.org"
 SOURCE_NAME = "gharchive"
@@ -24,7 +24,7 @@ def to_hour(value: datetime) -> datetime:
     """
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"hour must be timezone-aware, got naive {value!r}")
-    hour = value.astimezone(timezone.utc)
+    hour = value.astimezone(UTC)
     if (hour.minute, hour.second, hour.microsecond) != (0, 0, 0):
         raise ValueError(f"hour must be the start of an hour, got {value.isoformat()}")
     return hour
@@ -71,5 +71,5 @@ def quarantine_key(hour: datetime, at: datetime) -> str:
 
     e.g. ``quarantine/gharchive/date=2024-03-14/hour=05/20261221T112300Z-2024-03-14-5.json.gz``
     """
-    stamp = at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     return f"quarantine/{SOURCE_NAME}/{_partition(hour)}/{stamp}-{source_file_name(hour)}"

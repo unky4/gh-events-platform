@@ -24,7 +24,10 @@ def test_latest_expected_hour():
 
 def day_script(day_hours, missing=()):
     return FakeFetch(
-        {keys.source_url(h): [Reply(404, error="HTTP 404") if h in missing else Reply(body=make_gz())] for h in day_hours}
+        {
+            keys.source_url(h): [Reply(404, error="HTTP 404") if h in missing else Reply(body=make_gz())]
+            for h in day_hours
+        }
     )
 
 
@@ -32,7 +35,9 @@ def test_backfill_then_rerun_downloads_nothing(storage):
     hours = list(planner.hours_between(utc(2020, 6, 10, 0), utc(2020, 6, 10, 23)))
     gap = utc(2020, 6, 10, 15)
     fetch = day_script(hours, missing={gap})
-    summary = run_hours(planner.plan_backfill(storage, hours[0], hours[-1], NOW), storage, clock=lambda: NOW, fetch=fetch)
+    summary = run_hours(
+        planner.plan_backfill(storage, hours[0], hours[-1], NOW), storage, clock=lambda: NOW, fetch=fetch
+    )
     assert summary == {"done": 23, "missing": 1}
 
     fetch.calls.clear()

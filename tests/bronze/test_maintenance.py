@@ -20,6 +20,7 @@ def live(spark, lake, hours):
 def test_settled_rule_missing_hour_counts_unfinished_window_does_not():
     raw = {}
     from gh_events.ingest.models import ManifestRecord
+
     for h in HOURS:
         raw[h] = ManifestRecord(hour=h, status=Status.DONE)
     raw[utc(2026, 12, 22, 7)] = ManifestRecord(hour=utc(2026, 12, 22, 7), status=Status.MISSING)

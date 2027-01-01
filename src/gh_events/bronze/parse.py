@@ -26,21 +26,33 @@ _CORRUPT = "_corrupt"
 _OPTS = {"mode": "PERMISSIVE", "columnNameOfCorruptRecord": _CORRUPT}
 
 # Top level: actor/repo/org/payload as raw JSON text (a StringType field keeps a nested object as its JSON text)
-_TOP = T.StructType([
-    T.StructField("id", T.StringType()), T.StructField("type", T.StringType()),
-    T.StructField("created_at", T.StringType()), T.StructField("public", T.BooleanType()),
-    *(T.StructField(obj, T.StringType()) for obj in KNOWN_SUB),
-    T.StructField("payload", T.StringType()), T.StructField(_CORRUPT, T.StringType()),
-])
-_SUB = {obj: T.StructType([*(T.StructField(k, T.LongType() if k == "id" else T.StringType()) for k in keys),
-                           T.StructField(_CORRUPT, T.StringType())])
-        for obj, keys in KNOWN_SUB.items()}
+_TOP = T.StructType(
+    [
+        T.StructField("id", T.StringType()),
+        T.StructField("type", T.StringType()),
+        T.StructField("created_at", T.StringType()),
+        T.StructField("public", T.BooleanType()),
+        *(T.StructField(obj, T.StringType()) for obj in KNOWN_SUB),
+        T.StructField("payload", T.StringType()),
+        T.StructField(_CORRUPT, T.StringType()),
+    ]
+)
+_SUB = {
+    obj: T.StructType(
+        [
+            *(T.StructField(k, T.LongType() if k == "id" else T.StringType()) for k in keys),
+            T.StructField(_CORRUPT, T.StringType()),
+        ]
+    )
+    for obj, keys in KNOWN_SUB.items()
+}
 
 
 def source_hour(path: Column) -> Column:
     """``.../date=2024-03-14/hour=05/...`` → 2024-03-14 05:00 UTC (the session time zone is UTC)."""
-    return F.to_timestamp(F.concat(F.regexp_extract(path, _HOUR_RE, 1), F.lit(" "),
-                                   F.regexp_extract(path, _HOUR_RE, 2), F.lit(":00:00")))
+    return F.to_timestamp(
+        F.concat(F.regexp_extract(path, _HOUR_RE, 1), F.lit(" "), F.regexp_extract(path, _HOUR_RE, 2), F.lit(":00:00"))
+    )
 
 
 def _unknown_values(json_text: Column, unknown_keys: Column) -> Column:
@@ -76,8 +88,10 @@ def parse_lines(lines: DataFrame) -> DataFrame:
         .when(created_at.isNull(), "uncastable created_at")
         .when(uncastable, "uncastable value")
     )
-    structs = {obj: F.when(sub_text[obj].isNotNull(), F.struct(*(sub[obj][k].alias(k) for k in KNOWN_SUB[obj])))
-               for obj in KNOWN_SUB}
+    structs = {
+        obj: F.when(sub_text[obj].isNotNull(), F.struct(*(sub[obj][k].alias(k) for k in KNOWN_SUB[obj])))
+        for obj in KNOWN_SUB
+    }
     return (
         lines
         # Must be the first step after the scan: inside one task the id rises by exactly 1 per row, in read order,
@@ -89,10 +103,14 @@ def parse_lines(lines: DataFrame) -> DataFrame:
         .select(
             F.when(reason.isNotNull(), F.col("value")).alias("line"),  # raw text kept only where quarantine needs it
             reason.alias("reason"),
-            top["id"].alias("id"), top["type"].alias("type"), created_at.alias("created_at"),
-            top["public"].alias("public"), *(structs[obj].alias(obj) for obj in KNOWN_SUB),
+            top["id"].alias("id"),
+            top["type"].alias("type"),
+            created_at.alias("created_at"),
+            top["public"].alias("public"),
+            *(structs[obj].alias(obj) for obj in KNOWN_SUB),
             top["payload"].alias("payload"),
             F.when(reason.isNull(), _rescued(F.col("value"), keys, sub_text)).alias("_rescued"),
-            "_source_hour", "_read_pos",
+            "_source_hour",
+            "_read_pos",
         )
     )

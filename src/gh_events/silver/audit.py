@@ -42,15 +42,24 @@ def _drift_severity(share: float) -> str:
     return "error" if share >= LOUD_SHARE else "warn"
 
 
-def invariants(bronze_rows: int, quarantined: int, dropped: int, frames: dict[str, DataFrame],
-               contract: Contract) -> list[Finding]:
+def invariants(
+    bronze_rows: int, quarantined: int, dropped: int, frames: dict[str, DataFrame], contract: Contract
+) -> list[Finding]:
     out: list[Finding] = []
     events = frames["events"]
     by_type = {r["event_type"]: r["n"] for r in events.groupBy("event_type").agg(F.count("*").alias("n")).collect()}
     n_events = sum(by_type.values())
     if n_events + dropped + quarantined != bronze_rows:
-        out.append(Finding("events", "rows_add_up", f"events {n_events} + duplicates {dropped} + quarantined "
-                           f"{quarantined} != bronze {bronze_rows}", n_events, None, "blocking"))
+        out.append(
+            Finding(
+                "events",
+                "rows_add_up",
+                f"events {n_events} + duplicates {dropped} + quarantined {quarantined} != bronze {bronze_rows}",
+                n_events,
+                None,
+                "blocking",
+            )
+        )
     keys = {"events": ["event_id"]}
     for t in contract.types.values():
         keys[t.table] = ["event_id"]
@@ -70,22 +79,37 @@ def invariants(bronze_rows: int, quarantined: int, dropped: int, frames: dict[st
     return out
 
 
-def drift(spark, audit_table: str, paths_table: str, day: date, frames: dict[str, DataFrame],
-          dup: dict, today_paths: DataFrame, contract: Contract) -> list[Finding]:
+def drift(
+    spark,
+    audit_table: str,
+    paths_table: str,
+    day: date,
+    frames: dict[str, DataFrame],
+    dup: dict,
+    today_paths: DataFrame,
+    contract: Contract,
+) -> list[Finding]:
     out: list[Finding] = []
     events = frames["events"]
     total = events.count()
-    for r in events.where(~F.col("event_type").isin(*contract.known_event_types)) \
-            .groupBy("event_type").agg(F.count("*").alias("n")).collect():
+    for r in (
+        events.where(~F.col("event_type").isin(*contract.known_event_types))
+        .groupBy("event_type")
+        .agg(F.count("*").alias("n"))
+        .collect()
+    ):
         out.append(Finding("events", "unknown_event_type", r["event_type"], r["n"], r["n"] / total, "warn"))
     out.append(Finding("events", "duplicates_dropped", None, dup["duplicates_dropped"], None, "info"))
     if dup["conflicting_ids"]:
         out.append(Finding("events", "conflicting_copies", None, dup["conflicting_ids"], None, "warn"))
 
-    baseline = {(r["table_name"], r["key"]): r["mean"] for r in spark.sql(f"""
+    baseline = {
+        (r["table_name"], r["key"]): r["mean"]
+        for r in spark.sql(f"""
         SELECT table_name, key, avg(share) AS mean FROM {audit_table}
         WHERE check_name = 'null_share' AND day >= DATE '{day - timedelta(days=BASELINE_DAYS)}' AND day < DATE '{day}'
-        GROUP BY 1, 2""").collect()}
+        GROUP BY 1, 2""").collect()
+    }
 
     for t in contract.types.values():
         df = frames[t.table]
@@ -101,7 +125,9 @@ def drift(spark, audit_table: str, paths_table: str, day: date, frames: dict[str
                 out.append(Finding(t.table, "mapping_version", g["_mapping_version"], g["n"], g["n"] / n_type, "info"))
         mapped = df.where(F.col("_mapping_version") != "unknown")
         if t.actions is not None:
-            for r in mapped.where(~F.col("action").isin(*t.actions)).groupBy("action").agg(F.count("*").alias("n")).collect():
+            for r in (
+                mapped.where(~F.col("action").isin(*t.actions)).groupBy("action").agg(F.count("*").alias("n")).collect()
+            ):
                 share = r["n"] / n_type
                 out.append(Finding(t.table, "unknown_action", str(r["action"]), r["n"], share, _drift_severity(share)))
         n_mapped = mapped.count()
@@ -115,9 +141,12 @@ def drift(spark, audit_table: str, paths_table: str, day: date, frames: dict[str
                 if jumped:
                     out.append(Finding(t.table, "null_rate_jump", f.name, nulls[f.name], share - mean, "warn"))
 
-    seen = {(r["event_type"], r["path"]) for r in spark.sql(f"""
+    seen = {
+        (r["event_type"], r["path"])
+        for r in spark.sql(f"""
         SELECT DISTINCT event_type, path FROM {paths_table}
-        WHERE day >= DATE '{day - timedelta(days=BASELINE_DAYS)}' AND day < DATE '{day}'""").collect()}
+        WHERE day >= DATE '{day - timedelta(days=BASELINE_DAYS)}' AND day < DATE '{day}'""").collect()
+    }
     if seen:  # no baseline yet (first days built): nothing to compare with
         today = {(r["event_type"], r["path"]): r["n"] for r in today_paths.collect()}
         for (typ, path), n in sorted(today.items()):

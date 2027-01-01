@@ -1,26 +1,38 @@
-from datetime import timedelta, timezone
+from datetime import UTC, timedelta
 
 import pytest
 
 from gh_events.silver import build, transform
+from tests.bronze.conftest import event
 
-from .conftest import (DAY, H, comment_event, create_event, issues_event, pr_v1, pr_v2, push_v1, push_v2)
-from tests.bronze.conftest import event, utc
+from .conftest import DAY, H, comment_event, create_event, issues_event, pr_v1, pr_v2, push_v1, push_v2
 
 
 def _utc(t):
-    return t.replace(tzinfo=timezone.utc)
+    return t.replace(tzinfo=UTC)
 
 
 # --- mapping (ADR-0011, ADR-0012) ------------------------------------------------------------------------
 
+
 def test_every_type_and_version_maps_to_its_table(sl):
     t = H + timedelta(minutes=5)
-    sl.lake.land(H, [push_v1(1, t, ["feat", "fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>"]), push_v2(2, t),
-                     pr_v1(3, t), pr_v2(4, t), pr_v2(5, t, action="closed"), issues_event(6, t),
-                     issues_event(7, t, association=False), comment_event(8, t, is_pr=True, bot=True),
-                     comment_event(9, t, association=False), create_event(10, t), event(11, t, type="WatchEvent",
-                     payload={"action": "started"})])
+    sl.lake.land(
+        H,
+        [
+            push_v1(1, t, ["feat", "fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>"]),
+            push_v2(2, t),
+            pr_v1(3, t),
+            pr_v2(4, t),
+            pr_v2(5, t, action="closed"),
+            issues_event(6, t),
+            issues_event(7, t, association=False),
+            comment_event(8, t, is_pr=True, bot=True),
+            comment_event(9, t, association=False),
+            create_event(10, t),
+            event(11, t, type="WatchEvent", payload={"action": "started"}),
+        ],
+    )
     sl.bronze()
     assert sl.run()["outcome"] == "published"
 
@@ -36,7 +48,12 @@ def test_every_type_and_version_maps_to_its_table(sl):
 
     pr = {r.event_id: r for r in sl.rows("pull_request_events")}
     v1, v2, v2_closed = pr[1003], pr[1004], pr[1005]
-    assert (v1._mapping_version, v1.is_merged, v1.merged_at_source, v1.head_ref) == ("v1", True, "payload", "claude/feature")
+    assert (v1._mapping_version, v1.is_merged, v1.merged_at_source, v1.head_ref) == (
+        "v1",
+        True,
+        "payload",
+        "claude/feature",
+    )
     assert _utc(v1.merged_at) == t and _utc(v1.pr_created_at) == t - timedelta(hours=3) and v1.additions == 3
     assert (v2._mapping_version, v2.action, v2.is_merged, v2.merged_at_source) == ("v2", "merged", True, "event_time")
     assert _utc(v2.merged_at) == t and v2.title is None and v2.pr_id == 504
@@ -54,11 +71,12 @@ def test_every_type_and_version_maps_to_its_table(sl):
 
 # --- dedup (ADR-0013) ------------------------------------------------------------------------------------
 
+
 def test_duplicates_keep_the_first_copy_and_are_counted(sl):
     t = H + timedelta(minutes=1)
     dup = push_v2(1, t)
-    sl.lake.land(H, [push_v2(9, t), dup, push_v2(2, t), dup])          # copy on lines 2 and 4
-    sl.lake.land(H + timedelta(hours=1), [dup])                         # and once more in the next file
+    sl.lake.land(H, [push_v2(9, t), dup, push_v2(2, t), dup])  # copy on lines 2 and 4
+    sl.lake.land(H + timedelta(hours=1), [dup])  # and once more in the next file
     sl.bronze()
     sl.run()
     rows = sl.rows("events", "event_id = 1001")
@@ -79,14 +97,24 @@ def test_conflicting_copies_are_flagged(sl):
 
 # --- re-runs (ADR-0013) ----------------------------------------------------------------------------------
 
+
 def _content(sl):
-    tables = ["events", "push_events", "push_commits", "pull_request_events", "issue_comment_events", "events_quarantine"]
+    tables = [
+        "events",
+        "push_events",
+        "push_commits",
+        "pull_request_events",
+        "issue_comment_events",
+        "events_quarantine",
+    ]
     return {t: sorted(tuple(r) for r in sl.rows(t, order="1")) for t in tables}
 
 
 def test_rebuilding_a_day_three_times_gives_identical_rows(sl):
     t = H + timedelta(minutes=3)
-    sl.lake.land(H, [push_v1(1, t, ["a", "b"]), pr_v1(2, t), pr_v2(3, t), comment_event(4, t), push_v1(1, t, ["a", "b"])])
+    sl.lake.land(
+        H, [push_v1(1, t, ["a", "b"]), pr_v1(2, t), pr_v2(3, t), comment_event(4, t), push_v1(1, t, ["a", "b"])]
+    )
     sl.bronze()
     sl.run()
     first = _content(sl)
@@ -109,7 +137,7 @@ def test_plan_rebuilds_only_days_whose_bronze_input_changed(sl):
     sl.bronze([H])
     assert build.plan(sl.spark, sl.silver) == [DAY]
     build.build(sl.spark, sl.silver, sl.contract)
-    assert sl.rows("push_commits", f"event_id = 1001") == []  # the day's old commits are gone, not left behind
+    assert sl.rows("push_commits", "event_id = 1001") == []  # the day's old commits are gone, not left behind
     assert sl.rows("push_events", "event_id = 1001")[0]._mapping_version == "v2"
     assert len(sl.rows("push_commits")) == 1  # the other day untouched
 
@@ -140,18 +168,36 @@ def test_crash_before_events_is_published_leaves_the_day_stale(sl, monkeypatch):
 
 # --- drift and quarantine (ADR-0012) ---------------------------------------------------------------------
 
+
 def test_unknown_type_shape_action_and_type_mismatch_are_reported_not_lost(sl):
     t = H + timedelta(minutes=2)
-    odd_shape = event(3, t, type="PullRequestEvent", payload={"action": "opened", "number": 3, "pull_request": {"url": "u"}})
+    odd_shape = event(
+        3, t, type="PullRequestEvent", payload={"action": "opened", "number": 3, "pull_request": {"url": "u"}}
+    )
     bad_type = pr_v1(4, t, id="not-a-number")
     bad_time = pr_v1(5, t, merged_at="yesterday")
-    sl.lake.land(H, [pr_v1(1, t), event(2, t, type="SponsorshipEvent", payload={"action": "created"}),
-                     odd_shape, bad_type, bad_time, pr_v1(6, t, action="edited")])
+    sl.lake.land(
+        H,
+        [
+            pr_v1(1, t),
+            event(2, t, type="SponsorshipEvent", payload={"action": "created"}),
+            odd_shape,
+            bad_type,
+            bad_time,
+            pr_v1(6, t, action="edited"),
+        ],
+    )
     sl.bronze()
     assert sl.run()["outcome"] == "published"  # no crash
     assert len(sl.rows("events")) == 6  # nothing lost
     pr = {r.event_id: r for r in sl.rows("pull_request_events")}
-    assert [pr[i]._mapping_version for i in (1001, 1003, 1004, 1005, 1006)] == ["v1", "unknown", "unknown", "unknown", "v1"]
+    assert [pr[i]._mapping_version for i in (1001, 1003, 1004, 1005, 1006)] == [
+        "v1",
+        "unknown",
+        "unknown",
+        "unknown",
+        "v1",
+    ]
     assert pr[1004].action is None and pr[1004].event_id == 1004  # kept, payload columns NULL
     found = {(f.check_name, f.key): (f.n, f.severity) for f in sl.audit() if f.severity != "info"}
     assert found[("unknown_event_type", "SponsorshipEvent")] == (1, "warn")
@@ -182,10 +228,14 @@ def test_null_rate_jump_and_new_payload_keys_against_the_baseline(sl):
     sl.run(DAY + timedelta(days=1))
     jumps = sl.audit("null_rate_jump")
     assert [(j.key, j.severity) for j in jumps] == [("title", "warn")]
-    assert {f.key for f in sl.audit("new_path")} == {"PullRequestEvent.review_summary", "PullRequestEvent.review_summary.approved"}
+    assert {f.key for f in sl.audit("new_path")} == {
+        "PullRequestEvent.review_summary",
+        "PullRequestEvent.review_summary.approved",
+    }
 
 
 # --- invariants block publishing (ADR-0012) --------------------------------------------------------------
+
 
 def test_failed_invariant_publishes_nothing(sl, monkeypatch):
     sl.lake.land(H, [push_v2(1, H), push_v2(2, H)])

@@ -1,11 +1,11 @@
 """Volume rules (ADR-0022): same hour-of-week baseline, thresholds from the backtest, warn only."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from gh_events.dq import volume
 from gh_events.dq.cli import hours_of_day
 
-H = datetime(2024, 3, 14, 5, tzinfo=timezone.utc)
+H = datetime(2024, 3, 14, 5, tzinfo=UTC)
 D = H.date()
 
 
@@ -30,8 +30,13 @@ def test_no_baseline_is_skipped_not_passed():
 
 
 def test_median_ignores_one_odd_week():
-    table = {H - volume.WEEK: 1000, H - 2 * volume.WEEK: 1000, H - 3 * volume.WEEK: 1000,
-             H - 4 * volume.WEEK: 50_000, H: 150}
+    table = {
+        H - volume.WEEK: 1000,
+        H - 2 * volume.WEEK: 1000,
+        H - 3 * volume.WEEK: 1000,
+        H - 4 * volume.WEEK: 50_000,
+        H: 150,
+    }
     assert volume.hourly(H, counts(table)).usual == 1000
 
 

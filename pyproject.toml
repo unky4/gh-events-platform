@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "moto[s3]>=5.1"]
+dev = ["pytest>=8", "moto[s3]>=5.1", "ruff==0.17.8"]
 # ADR-0030: S3 storage for the raw zone and manifest in the cloud (boto3); Spark reaches S3 through Hadoop S3A and
 # Iceberg's S3FileIO (jars pinned in bronze/spark.py).
 cloud = ["boto3[crt]>=1.40"]  # crt: needed to read `aws login` credentials on a laptop
@@ -43,3 +43,17 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = "-ra"
 markers = ["local_only: needs LocalStorage (simulates damage through the filesystem); skipped on S3"]
+
+# ADR-0036: CI runs `ruff check` and `ruff format --check`. Rules pinned here, so a ruff upgrade can't change them.
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["dbt/target", "dbt/logs"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest fixtures are imported into conftest/test modules and then requested as arguments (F811); small lambdas
+# as inline test stubs read better than defs (E731).
+"tests/**" = ["F811", "E731"]

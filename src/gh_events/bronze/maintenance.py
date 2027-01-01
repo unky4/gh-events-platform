@@ -12,7 +12,7 @@ day for the next pass (never a blind retry).
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 from pyspark.sql import SparkSession
 
@@ -31,12 +31,17 @@ HOUR = timedelta(hours=1)
 
 
 def day_bounds(day: date) -> tuple[datetime, datetime]:
-    start = datetime.combine(day, time(0), tzinfo=timezone.utc)
+    start = datetime.combine(day, time(0), tzinfo=UTC)
     return start, start + timedelta(days=1)
 
 
-def is_settled(day: date, raw: dict[datetime, ManifestRecord], now: datetime,
-               lateness: timedelta = LATENESS, fallback: timedelta = FALLBACK_AGE) -> bool:
+def is_settled(
+    day: date,
+    raw: dict[datetime, ManifestRecord],
+    now: datetime,
+    lateness: timedelta = LATENESS,
+    fallback: timedelta = FALLBACK_AGE,
+) -> bool:
     start, end = day_bounds(day)
     if now - end >= fallback:
         return True
@@ -75,8 +80,9 @@ def compact_day(spark: SparkSession, bronze: Bronze, day: date) -> bool:
     return True
 
 
-def compact(spark: SparkSession, bronze: Bronze, raw: dict[datetime, ManifestRecord], now: datetime,
-            dry_run: bool = False) -> list[date]:
+def compact(
+    spark: SparkSession, bronze: Bronze, raw: dict[datetime, ManifestRecord], now: datetime, dry_run: bool = False
+) -> list[date]:
     done = []
     for day, n in small_file_days(spark, bronze).items():
         if not is_settled(day, raw, now):
@@ -89,20 +95,25 @@ def compact(spark: SparkSession, bronze: Bronze, raw: dict[datetime, ManifestRec
 
 
 def _ts(t: datetime) -> str:
-    return f"TIMESTAMP '{t.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S}'"
+    return f"TIMESTAMP '{t.astimezone(UTC):%Y-%m-%d %H:%M:%S}'"
 
 
 def expire_snapshots(spark: SparkSession, table: str, now: datetime, retention: timedelta = SNAPSHOT_RETENTION) -> int:
     """Any Iceberg table of this catalog (bronze and silver share it)."""
-    r = spark.sql(f"CALL {CATALOG}.system.expire_snapshots(table => '{_table_arg(table)}', "
-                  f"older_than => {_ts(now - retention)}, retain_last => 1)").collect()[0]
+    r = spark.sql(
+        f"CALL {CATALOG}.system.expire_snapshots(table => '{_table_arg(table)}', "
+        f"older_than => {_ts(now - retention)}, retain_last => 1)"
+    ).collect()[0]
     return r["deleted_data_files_count"]
 
 
-def remove_orphans(spark: SparkSession, table: str, now: datetime, min_age: timedelta = ORPHAN_MIN_AGE,
-                   dry_run: bool = False) -> list[str]:
+def remove_orphans(
+    spark: SparkSession, table: str, now: datetime, min_age: timedelta = ORPHAN_MIN_AGE, dry_run: bool = False
+) -> list[str]:
     """Files under the table's folder that no snapshot references (killed writes). ``min_age`` protects files a
     running write has written but not yet committed."""
-    rows = spark.sql(f"CALL {CATALOG}.system.remove_orphan_files(table => '{_table_arg(table)}', "
-                     f"older_than => {_ts(now - min_age)}, dry_run => {str(dry_run).lower()})").collect()
+    rows = spark.sql(
+        f"CALL {CATALOG}.system.remove_orphan_files(table => '{_table_arg(table)}', "
+        f"older_than => {_ts(now - min_age)}, dry_run => {str(dry_run).lower()})"
+    ).collect()
     return [r["orphan_file_location"] for r in rows]

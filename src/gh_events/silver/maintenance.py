@@ -28,8 +28,9 @@ MIN_SMALL_FILES = 10  # compact a log table once it has this many small files
 
 
 def small_files(spark: SparkSession, table: str, small: int = shared.SMALL_FILE_BYTES) -> int:
-    return spark.sql(f"SELECT count(*) AS n FROM {table}.files WHERE content = 0 "
-                     f"AND file_size_in_bytes < {small}").first()["n"]
+    return spark.sql(
+        f"SELECT count(*) AS n FROM {table}.files WHERE content = 0 AND file_size_in_bytes < {small}"
+    ).first()["n"]
 
 
 def compact_log_table(spark: SparkSession, table: str) -> bool:
@@ -43,8 +44,14 @@ def compact_log_table(spark: SparkSession, table: str) -> bool:
     return True
 
 
-def maintain(spark: SparkSession, silver: Silver, contract: Contract, now: datetime, dry_run: bool = False,
-             retention: timedelta = shared.SNAPSHOT_RETENTION) -> dict:
+def maintain(
+    spark: SparkSession,
+    silver: Silver,
+    contract: Contract,
+    now: datetime,
+    dry_run: bool = False,
+    retention: timedelta = shared.SNAPSHOT_RETENTION,
+) -> dict:
     """One maintenance pass over every silver table. Safe to re-run; safe next to a running build (each procedure
     validates its commit, orphan removal only touches files older than any running write)."""
     create_tables(spark, silver, contract)
@@ -64,7 +71,11 @@ def maintain(spark: SparkSession, silver: Silver, contract: Contract, now: datet
         report["orphans"] += len(orphans)
         if orphans:
             log.info("%s: %s %d orphan file(s)", table, "would remove" if dry_run else "removed", len(orphans))
-    log.info("silver maintenance: compacted %s, expired snapshots freed %d data file(s), %s %d orphan file(s)",
-             report["compacted"] or "nothing", report["expired_files"], "would remove" if dry_run else "removed",
-             report["orphans"])
+    log.info(
+        "silver maintenance: compacted %s, expired snapshots freed %d data file(s), %s %d orphan file(s)",
+        report["compacted"] or "nothing",
+        report["expired_files"],
+        "would remove" if dry_run else "removed",
+        report["orphans"],
+    )
     return report

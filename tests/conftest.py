@@ -15,6 +15,8 @@ def lakehouse(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def spark(lakehouse):
-    session = build_session(lakehouse, master="local[2]", driver_memory="2g", shuffle_partitions=2, app="gh-events-tests")
+    session = build_session(
+        lakehouse, master="local[2]", driver_memory="2g", shuffle_partitions=2, app="gh-events-tests"
+    )
     yield session
     session.stop()

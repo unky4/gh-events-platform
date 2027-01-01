@@ -16,8 +16,9 @@ def test_other_catalogs_are_accepted(monkeypatch, kind):
     assert catalog_type() == kind
 
 
-@pytest.mark.parametrize("kind, lakehouse", [("glue", "data/lake/lakehouse"), ("jdbc", "s3://b/lakehouse"),
-                                             ("hadoop", "s3://b/lakehouse")])
+@pytest.mark.parametrize(
+    "kind, lakehouse", [("glue", "data/lake/lakehouse"), ("jdbc", "s3://b/lakehouse"), ("hadoop", "s3://b/lakehouse")]
+)
 def test_catalog_and_lakehouse_must_match(monkeypatch, kind, lakehouse):
     # glue with a local path would write table files to the container's disk; a filesystem catalog on S3 is unsafe
     # (no atomic rename). Both fail before Spark starts.

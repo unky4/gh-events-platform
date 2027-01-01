@@ -1,16 +1,25 @@
 """Classification of the per-hour reconciliation (ADR-0022), without Spark."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from gh_events.dq.reconciliation import DayFacts, HourCounts, Previous, classify
 
-H = datetime(2024, 3, 14, 5, tzinfo=timezone.utc)
+H = datetime(2024, 3, 14, 5, tzinfo=UTC)
 SHA = "a" * 64
 
 
 def ok_hour(**kw):
-    base = dict(hour=H, raw_status="done", raw_sha256=SHA, raw_lines=10, bronze_rows=9, bronze_quarantined=1,
-                bronze_sha256=SHA, silver_rows=9, silver_sha256=SHA)
+    base = dict(
+        hour=H,
+        raw_status="done",
+        raw_sha256=SHA,
+        raw_lines=10,
+        bronze_rows=9,
+        bronze_quarantined=1,
+        bronze_sha256=SHA,
+        silver_rows=9,
+        silver_sha256=SHA,
+    )
     return HourCounts(**{**base, **kw})
 
 

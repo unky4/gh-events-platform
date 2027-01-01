@@ -6,13 +6,16 @@ from pyspark import TaskContext
 from gh_events.bronze.spark import with_task_retries
 
 
-@pytest.mark.parametrize("master, expected", [
-    ("local[4]", "local[4,4]"),
-    ("local[*]", "local[*,4]"),
-    ("local[2,8]", "local[2,8]"),  # an explicit retry count is kept
-    ("local", "local"),  # one thread, no brackets: left alone
-    ("spark://host:7077", "spark://host:7077"),  # a cluster already retries (spark.task.maxFailures)
-])
+@pytest.mark.parametrize(
+    "master, expected",
+    [
+        ("local[4]", "local[4,4]"),
+        ("local[*]", "local[*,4]"),
+        ("local[2,8]", "local[2,8]"),  # an explicit retry count is kept
+        ("local", "local"),  # one thread, no brackets: left alone
+        ("spark://host:7077", "spark://host:7077"),  # a cluster already retries (spark.task.maxFailures)
+    ],
+)
 def test_local_masters_get_task_retries(master, expected):
     assert with_task_retries(master) == expected
 
