@@ -55,8 +55,10 @@ The AI reads this at the start of every session and updates it at the end.
 - **Break it done 2027-01-01 04:03–06:15 UTC (unattended, see "Break it (Module 7)")**: all passed; one real finding
   (local-mode Spark never retries a task → one S3 connection reset kills a run; **fixed 2027-01-01**: `local[N,4]`).
   Learner: re-confirm the job-alert email (SNS topic recreated → PendingConfirmation).
-- **Next step:** Reflect (Module 7) →
-  - → `docs/costs.md` after a few days of normal running → Reflect → merge `m7-cloud` into `main` (ask).
+- **Reflect done 2027-01-01.** Learner chose not to wait for cost data: **move on to Module 8**.
+  - ⏰ **Carry-over (Module 7 done criterion still open): write `docs/costs.md` on/after 2027-01-05**, during
+    Module 8: actual daily/monthly bill from Cost Explorer (hourly + daily tasks, S3 storage, requests), and why the
+    bucket is 204 GB (old Iceberg snapshots? serving run folders?) vs ~150 GB expected.
   - **Prod local pipeline:** check `GH_archive/logs/pipeline-20261227-1233.log`; then prod gold (catalog V0→V1
     upgrade, back up first, ask the learner), Dagster `adopt`, measure the weekly DQ sweep / `all_entries` cost.
 - **Pace (since 2026-12-24):** learner asked to move faster. Agent drafts proposals/ADRs from choices made in
@@ -703,6 +705,23 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 - Tutor: Spark's progress bar in dbt stdout silently dropped 7 of 12 materialisations; adopted hours with no bronze
   day never triggered; seeds never selected. All caught on the dev e2e run, not by unit tests.
 
+## Reflection (Module 7)
+
+- **Surprised:** how much broke only in the cloud although code and config were kept identical. Lesson: parity of
+  *code* ≠ parity of *runtime*: file ownership (uid 10001), a hard 8 GB memory cap, a network filesystem that drops
+  connections, the credential chain, account quotas. A prod-like local run (`docker run --memory 8g --user 10001`,
+  same image) would have caught 3 of the 5 before AWS.
+- **100× (≈20 TB, ~all history in the cloud):** learner said "don't know" → explained: compute breaks first
+  (single-node local Spark on Fargate tops out at 16 vCPU / 120 GB) → distributed Spark (EMR Serverless / Glue jobs /
+  Databricks) on the *same* Iceberg tables and Glue catalog, because storage and compute are decoupled; an
+  orchestrator with per-day partitions and parallel backfills; table maintenance as its own job; S3 lifecycle tiers
+  for raw; one writer per table (commit conflicts become real); Athena/Redshift for serving. Ingestion unchanged.
+- **Interview (explained by the agent):** "why scheduled Fargate tasks": batch workload (20 s hourly, ~30 min
+  daily, $10/month) → options (always-on cluster idle ~97%, EMR Serverless/Databricks built for scale we don't have,
+  Fargate per-second) → same container as local, 33 Terraform resources, destroy+apply 47 s with data untouched →
+  trade-off: single node, local mode didn't retry tasks (found in Break it, fixed) → guardrails (budget → kill switch,
+  sweeper) → revisit when a day no longer fits one node; only compute moves.
+
 ## Reflection (Module 6)
 
 1. **Surprise:** learner: nothing in particular. (Agent's note: the module's own claims were the weak spot: two ADR
@@ -804,3 +823,4 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 | 2026-12-29/30 | 7 | Decide → Build | ADR-0024…0029 accepted (Azure); SQL Server catalog spike failed → filesystem catalog (0029). Azure sign-up failed → AWS free plan; ADR-0030…0034 accepted. Terraform bootstrap/data/platform applied (budget before credits, kill switch, write-once raw, Glue dbs, Fargate jobs, guard Lambda, alerts). Code on S3 + Glue (S3Storage, glue catalog, cloud window, `gh-cloud-daily`), images on GHCR via Actions. Committed and pushed. |
 | 2026-12-30/31 | 7 | Build (first cloud runs) | Healthy-month ingest + lake backfill on Fargate. Four cloud-only failures fixed (OOM partitions, root-owned dbt dir, JVM not freed before dbt, event-id reuse in a test key). Q2/Q3 empty → ADR-0035 (Jan–Feb), wrong by 2 days → corrected to Dec 2025–Feb 2026; Q2/Q3 now publish December 2025. Full daily job green except freshness. Schedules enabled. ~$3.70 of credits used. Break it scheduled unattended for 2027-01-01 04:00. |
 | 2027-01-01 | 7 | Break it | Unattended Break it (04:03–06:15 UTC): window guard, platform destroy+apply (33/33, data untouched), day 2026-01-15 = local raw, idempotent rerun, sweeper, two writers, kill switch; all as predicted. Found: local-mode Spark has no task retries; Fargate 6-vCPU quota. ~$0.45. |
+| 2027-01-01 | 7 | Reflect | Task-retry fix (`local[N,4]`, tested red/green) committed + pushed. Reflect: cloud-only failures = runtime parity, not code parity; 100× and interview answers explained by the agent. Left: costs.md after a few days, then merge. |
