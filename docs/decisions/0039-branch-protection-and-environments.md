@@ -67,6 +67,19 @@ waits ~8 minutes for CI).
   - squash merges if PRs become small and frequent;
   - for a one-off risky infra change, a temporary workspace (B) is acceptable, destroyed afterwards.
 
+## Implementation notes (Build, 2027-01-01)
+
+- Ruleset `main-protection` (id 31042995), created through the GitHub API, enforcement active, **empty bypass list**:
+  - no deletion, no force push;
+  - pull request required, 0 approvals, merge method `merge` only;
+  - required checks (strict, branch up to date): `lint`, `test (ingest-cloud-orchestration)`,
+    `test (bronze-silver)`, `test (dq)`, `gold`, `terraform`, `build (raw)`, `build (lake)`.
+- `deploy` is deliberately **not** a required check: it is skipped on every PR, so requiring it would block every
+  merge.
+- The repository allows merge commits only (squash and rebase off).
+- A direct push to `main` was not tried as a test: if the protection had a gap, that push would deploy. The
+  proof is the Break it phase: a PR that breaks a model can't be merged.
+
 ## How I'd explain this in an interview
 
 "`main` is protected with no bypass: a PR can only merge when CI is green, and that includes me. It matters doubly
