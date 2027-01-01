@@ -1,6 +1,6 @@
 # 0001. Scope: history window, event types, freshness and where the platform runs
 
-- **Status:** Accepted
+- **Status:** Accepted; the cloud's "one healthy month" is superseded by [0035](0035-cloud-healthy-window.md) (December 2025 to February 2026)
 - **Date:** 2026-12-20
 - **Module:** 0
 

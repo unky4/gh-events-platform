@@ -34,7 +34,7 @@ from gh_events.bronze.schema import CATALOG, TABLE_PROPERTIES
 from gh_events.ingest import planner
 from gh_events.ingest.ingest import read_record
 from gh_events.ingest.models import ManifestRecord, Status
-from gh_events.ingest.storage import LocalStorage
+from gh_events.ingest.storage import open_storage
 from gh_events.silver.schema import Silver
 
 log = logging.getLogger(__name__)
@@ -327,7 +327,7 @@ def unsettled_days(spark: SparkSession, table: str = TABLE) -> list[date]:
 
 
 def manifest_records(root, days: list[date] | None) -> dict[datetime, ManifestRecord]:
-    storage = LocalStorage(root)
+    storage = open_storage(root)
     if days is None:
         return planner.load_records(storage)
     records = {}

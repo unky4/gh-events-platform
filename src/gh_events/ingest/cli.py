@@ -23,7 +23,8 @@ from gh_events.ingest import keys, planner
 from gh_events.ingest.ingest import read_record, write_record
 from gh_events.ingest.models import Status
 from gh_events.ingest.run import CircuitOpenError, run_hours, utc_now
-from gh_events.ingest.storage import LocalStorage
+from gh_events.cloud_window import CloudWindow, OutsideCloudWindow
+from gh_events.ingest.storage import Storage, is_s3, open_storage
 from gh_events.ingest.validate import ValidationError, validate_stream
 
 DEFAULT_ROOT = "data/lake"
@@ -67,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def cmd_quarantine(storage: LocalStorage, hour: datetime) -> int:
+def cmd_quarantine(storage: Storage, hour: datetime) -> int:
     """The only sanctioned way a file leaves raw/: moved (never deleted) and recorded."""
     record = read_record(storage, hour)
     if record is None or record.status is not Status.CORRUPT:
@@ -86,7 +87,7 @@ def cmd_quarantine(storage: LocalStorage, hour: datetime) -> int:
     return 0
 
 
-def cmd_status(storage: LocalStorage) -> int:
+def cmd_status(storage: Storage) -> int:
     records = planner.load_records(storage)
     counts = Counter(str(r.status) for r in records.values())
     for status in Status:
@@ -97,7 +98,7 @@ def cmd_status(storage: LocalStorage) -> int:
     return 0
 
 
-def cmd_scrub(storage: LocalStorage, start: datetime, end: datetime) -> int:
+def cmd_scrub(storage: Storage, start: datetime, end: datetime) -> int:
     records = planner.load_records(storage)
     bad = 0
     now = utc_now()
@@ -129,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    storage = LocalStorage(args.root)
+    storage = open_storage(args.root)
 
     if args.command == "status":
         return cmd_status(storage)
@@ -139,6 +140,16 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_quarantine(storage, args.hour)
 
     now = utc_now()
+    if is_s3(args.root):  # the cloud holds only the healthy months + the live window (ADR-0035)
+        window = CloudWindow.from_env()
+        if args.command == "backfill":
+            try:
+                window.check_backfill(args.start, args.end, now)
+            except OutsideCloudWindow as e:
+                logging.error("%s", e)
+                return 2
+        else:
+            args.since = window.clamp_since(args.since, now)
     if args.command == "backfill":
         hours = planner.plan_backfill(storage, args.start, args.end, now)
     else:

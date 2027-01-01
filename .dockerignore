@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+data
+docs
+infra
+tests
+orchestration
+dagster_home
+scripts
+**/__pycache__
+**/*.pyc
+**/.terraform
+dbt/target
+dbt/logs
+*.md
+!README.md

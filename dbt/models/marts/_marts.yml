@@ -5,9 +5,11 @@ models:
     description: "Transaction fact. Grain: one event. A view over silver events (ADR-0016)."
 
   - name: fct_ai_signals
-    description: "Transaction fact. Grain: one event × signal type × tool (Q1)."
+    # GitHub runs two event-id series side by side, so an id comes back about two months later on another event
+    # (423 Dec 2025 / Feb 2026 pairs on the first cloud full refresh). An event is (event_id, day), not event_id.
+    description: "Transaction fact. Grain: one event (event_id, day) × signal type × tool (Q1)."
     data_tests:
-      - unique_combination: {arguments: {columns: [event_id, signal_type, tool]}, config: {where: "day >= '{{ var('test_from_day', '1970-01-01') }}'"}}
+      - unique_combination: {arguments: {columns: [event_id, day, signal_type, tool]}, config: {where: "day >= '{{ var('test_from_day', '1970-01-01') }}'"}}
     columns:
       - name: repo_id
         data_tests:

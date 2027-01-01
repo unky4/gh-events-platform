@@ -1,5 +1,7 @@
 """CLI commands that change state: scrub → quarantine → restore (Break it #2)."""
 
+import pytest
+
 from gh_events.ingest import keys
 from gh_events.ingest.cli import main
 from gh_events.ingest.ingest import ingest_hour, read_record
@@ -12,6 +14,7 @@ URL = keys.source_url(HOUR)
 LATER = utc(2025, 1, 1)
 
 
+@pytest.mark.local_only
 def test_scrub_then_quarantine_then_restore(storage):
     body = make_gz(500)
     original = ingest_hour(HOUR, LATER, storage, fetch=FakeFetch({URL: [Reply(body=body)]}))
@@ -33,6 +36,7 @@ def test_scrub_then_quarantine_then_restore(storage):
     assert restored.sha256 == original.sha256  # proven faithful restore
 
 
+@pytest.mark.local_only
 def test_quarantine_refuses_hours_that_are_not_corrupt(storage):
     ingest_hour(HOUR, LATER, storage, fetch=FakeFetch({URL: [Reply(body=make_gz())]}))
     assert main(["--root", str(storage.root), "quarantine", "--hour", "2024-03-14T03"]) == 1

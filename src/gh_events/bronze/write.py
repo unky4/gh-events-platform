@@ -38,7 +38,7 @@ from gh_events.bronze.schema import CATALOG, Bronze, create_tables
 from gh_events.ingest import keys
 from gh_events.ingest.ingest import read_record
 from gh_events.ingest.models import Status
-from gh_events.ingest.storage import LocalStorage
+from gh_events.ingest.storage import open_storage
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ class BatchFailed(RuntimeError):
 
 
 def _manifest_facts(spark: SparkSession, bronze: Bronze, hours: list[datetime]) -> DataFrame:
-    storage = LocalStorage(bronze.raw_root)
+    storage = open_storage(bronze.raw_root)
     rows = []
     for hour in hours:
         r = read_record(storage, hour.replace(tzinfo=timezone.utc))
@@ -239,7 +239,7 @@ def rebuild(spark: SparkSession, bronze: Bronze, hours: list[datetime]) -> dict:
     published on its own. A failure stops the rebuild; days already published stay (re-running is safe).
     """
     create_tables(spark, bronze)
-    storage = LocalStorage(bronze.raw_root)
+    storage = open_storage(bronze.raw_root)
     by_day: dict = {}
     for h in hours:
         if storage.exists(keys.raw_key(h)):

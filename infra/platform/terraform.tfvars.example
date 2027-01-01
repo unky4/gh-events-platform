@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (git-ignored).
+state_bucket = "gh-events-tfstate-<account-id>"   # bootstrap output
+alert_email  = "you@example.com"
+# schedules_enabled = true   # only after the images exist and a manual run passed

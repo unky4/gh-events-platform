@@ -25,7 +25,7 @@ from gh_events.ingest import planner
 from gh_events.ingest.cli import DEFAULT_ROOT, parse_hour
 from gh_events.ingest.models import Status
 from gh_events.ingest.run import utc_now
-from gh_events.ingest.storage import LocalStorage
+from gh_events.ingest.storage import open_storage
 
 # Spark's own default is /tmp, i.e. the OS disk. A day spills several GB, so default to the project's data/ folder
 # (git-ignored, on the same fast disk as the code) instead.
@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def cmd_status(spark, bronze: Bronze) -> int:
     create_tables(spark, bronze)
-    raw = planner.load_records(LocalStorage(bronze.raw_root))
+    raw = planner.load_records(open_storage(bronze.raw_root))
     done = {h: r.sha256 for h, r in raw.items() if r.status is Status.DONE}
     have = {r["h"].replace(tzinfo=timezone.utc): (r["sha"], r["n"], r["rescued"]) for r in spark.sql(f"""
         SELECT _source_hour AS h, first(_source_sha256) AS sha, count(*) AS n, count(_rescued) AS rescued
@@ -79,7 +79,7 @@ def cmd_status(spark, bronze: Bronze) -> int:
 def cmd_maintain(spark, bronze: Bronze, dry_run: bool) -> int:
     create_tables(spark, bronze)
     now = utc_now()
-    raw = planner.load_records(LocalStorage(bronze.raw_root))
+    raw = planner.load_records(open_storage(bronze.raw_root))
     compacted = maintenance.compact(spark, bronze, raw, now, dry_run=dry_run)
     logging.info("compacted %d day(s)", len(compacted))
     for table in (bronze.events, bronze.quarantine):

@@ -25,7 +25,9 @@ models:
       write.metadata.delete-after-commit.enabled: "true"
       write.metadata.previous-versions-max: "100"
     staging:
-      +materialized: view
+      # Views need a catalog that supports them: the local JDBC catalog does, the cloud's Glue catalog doesn't
+      # (ADR-0029, ADR-0030), so in the cloud dbt inlines staging models as CTEs instead.
+      +materialized: "{{ 'ephemeral' if target.name == 'cloud' else 'view' }}"
     intermediate:
       +materialized: incremental
     marts:

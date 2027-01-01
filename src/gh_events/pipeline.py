@@ -22,17 +22,19 @@ import time
 from pathlib import Path
 
 from gh_events.bronze import write
+from gh_events.bronze.schema import create_tables as create_bronze_tables
 from gh_events.bronze.cli import DEFAULT_SPARK_TMP, cmd_maintain
 from gh_events.bronze.spark import build_session
 from gh_events.ingest import planner
 from gh_events.ingest.cli import DEFAULT_ROOT
 from gh_events.ingest.run import utc_now
-from gh_events.ingest.storage import LocalStorage
+from gh_events.ingest.storage import open_storage
 from gh_events.silver import build as silver_build
 from gh_events.silver import maintenance as silver_maintenance
 from gh_events.silver.contract import load
 from gh_events.silver.follow import Follower
 from gh_events.silver.schema import Silver
+from gh_events.silver.schema import create_tables as create_silver_tables
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,8 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
 def run(spark, silver: Silver, max_files_per_batch: int, maintain: bool) -> int:
     t0 = time.monotonic()
     contract = load()
-    raw = planner.load_records(LocalStorage(silver.bronze.raw_root))
+    raw = planner.load_records(open_storage(silver.bronze.raw_root))
     follower = Follower(spark, silver, contract, raw)
+    # An empty lake (the first cloud run) has no tables yet, and the follower reads both layers first. Idempotent.
+    create_bronze_tables(spark, silver.bronze)
+    create_silver_tables(spark, silver, contract)
     follower.start()
     write.build(spark, silver.bronze, max_files_per_batch, on_batch=follower.on_batch)
     logging.info("bronze done; silver built %d day(s) while following, %d failed; final silver pass",
