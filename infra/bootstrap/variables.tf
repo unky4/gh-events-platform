@@ -26,3 +26,13 @@ variable "github_repo" {
   type        = string
   default     = "unky4/gh-events-platform"
 }
+
+variable "github_subject_repo" {
+  description = <<-EOT
+    The repo as GitHub writes it in the OIDC `sub` claim. This repo uses immutable subjects (owner@id/repo@id), so a
+    deleted and re-created repo with the same name can never match. See
+    `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` (sub_claim_prefix).
+  EOT
+  type        = string
+  default     = "unky4@10577751/gh-events-platform@1504049542"
+}

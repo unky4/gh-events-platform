@@ -2,6 +2,9 @@ data "archive_file" "guard" {
   type        = "zip"
   source_file = "${path.module}/lambda/guard.py"
   output_path = "${path.module}/.build/guard.zip"
+  # Same bytes on every machine: the laptop SSD reports 777, git and CI 644, and the mode is stored in the zip
+  # (found when the first CI deploy re-uploaded unchanged code).
+  output_file_mode = "0644"
 }
 
 resource "aws_cloudwatch_log_group" "guard" {
