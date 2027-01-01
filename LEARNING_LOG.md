@@ -13,7 +13,7 @@ The AI reads this at the start of every session and updates it at the end.
 - **AWS account:** new sign-up type (Builder ID, projects, no root user), **free plan**: $100 credits, 6 months, AWS
   cannot charge. Region fixed to `eu-west-2`. ⏰ **Decide upgrade-or-leave before ~mid-June 2027** (plan ends ~end
   of June 2027; then 90 days before deletion).
-- **Last session:** 2026-12-31
+- **Last session:** 2027-01-01 (Break it, run unattended by the agent)
 - **Built 2026-12-30:** Terraform 1.17.3 + AWS provider 6.75 (`~/.local/bin`, plugin cache `~/.terraform.d`).
   `infra/bootstrap` applied (state bucket, $10 budget before credits, $7 SNS kill-switch trigger, email confirmed);
   `infra/data` applied (data bucket, write-once raw policy tested, Glue dbs bronze/silver/gold/dq). Glue spike PASS
@@ -51,14 +51,11 @@ The AI reads this at the start of every session and updates it at the end.
   - **Schedules ENABLED 2026-12-31 12:37 UTC** (`schedules_enabled = true` in the git-ignored
     `infra/platform/terraform.tfvars`): hourly at :07; daily 02:30 UTC on Spot. Job-failure and cost alert emails
     confirmed.
-  - **Credits used so far: ~$3.70** (backfills + test runs). Bucket ~150 GB.
-- **Next step:** check the first scheduled daily run (2027-01-01 02:30 UTC) →
-  - **Break it**, scheduled by the learner to run unattended at 04:00 on 2027-01-01:
-    - platform `terraform destroy` + `apply`, then backfill a day and compare with local;
-    - cloud window refuses a 2015 backfill;
-    - kill switch with real tasks;
-    - sweeper stops a hung task;
-    - two writers on Glue.
+  - **Credits used so far: ~$3.70** (backfills + test runs). Bucket ~150 GB (204 GB on 2027-01-01: Iceberg snapshots/versions; check in costs.md).
+- **Break it done 2027-01-01 04:03–06:15 UTC (unattended, see "Break it (Module 7)")**: all passed; one real finding
+  (local-mode Spark never retries a task → one S3 connection reset kills a run; **fixed 2027-01-01**: `local[N,4]`).
+  Learner: re-confirm the job-alert email (SNS topic recreated → PendingConfirmation).
+- **Next step:** Reflect (Module 7) →
   - → `docs/costs.md` after a few days of normal running → Reflect → merge `m7-cloud` into `main` (ask).
   - **Prod local pipeline:** check `GH_archive/logs/pipeline-20261227-1233.log`; then prod gold (catalog V0→V1
     upgrade, back up first, ask the learner), Dagster `adopt`, measure the weekly DQ sweep / `all_entries` cost.
@@ -550,6 +547,33 @@ Reusable profiler: `scripts/profile_gharchive.py` (`sizes` via HEAD, `profile` s
 - Backtests: long-term rule at 50% → ~2 days/yr (2021: 15, 2025: 6), enters 2026-04-30; real bronze quarantine
   rate 0 lines in 1,364 days, so the 0.1% / ≥10-line block can't fire on healthy data.
 
+## Break it (Module 7, 2027-01-01; run unattended by the agent, reported as 3 Q&A)
+
+Run 04:03–06:15 UTC on the live AWS platform while the learner slept (authorised 2026-12-31). Before: the first
+scheduled daily (02:30, Spot) passed in 33 min (gold range 46/46, reconciliation 50 ok / 22 pending, 4 tables
+exported, retention no-op); all 14 overnight hourly ingests `done: 1`.
+| Exercise | Predicted | Happened |
+|---|---|---|
+| 2015 backfill in the cloud (stand-in for the "bytes cap") | exit 2, nothing written | exit 2 in 50 s: "outside the cloud window … History stays local (ADR-0001)"; no `date=2015-01-01` prefix |
+| `terraform destroy` + `apply` of `infra/platform` | 33 resources out and back; data/catalog untouched; schedules ENABLED; job-alert email Pending; old logs gone | exactly that: destroy 17 s, apply 30 s; only the security-group id changed; S3 15,271 objects / 204 GB and all Glue tables identical; `plan` clean |
+| Daily run on the recreated platform | exit 0 | exit 0 in 33 min (Spot); gold 46/46; export OK |
+| Backfill a day = local (2026-01-15) | same counts | local raw: 24 hours with identical SHA-256 to the cloud's, 3,419,124 events, **3,419,122 distinct ids**; cloud silver **3,419,122** rows, 0 quarantined. (Local silver only reaches 2022-05: prod backfill still running, so raw was the comparison) |
+| `gh-pipeline` rerun | no-op | 0 bronze batches, 0 silver days, exit 0 (idempotent) |
+| Hung task (`sleep 3000`) | sweeper stops it within ~35 min, alert fires | stopped at 30 min (sweep at 04:36: `stopped: [id]`), reason "gh-events sweeper: ran past its timeout", exit 137; 2 messages on the job-alert topic (undelivered: email pending) |
+| Two `gh-cloud-daily` at once | one commit wins per table, loser retries or fails cleanly; no dups | **Round 1:** one failed: *not* a conflict, an S3 `Connection reset` reading an old bronze file (see finding). **Round 2:** both exit 0; one ingested bronze hour 04, the other saw nothing to do; gold builds overlapped 10 min, both 46/46, no commit errors logged (Iceberg retried silently); afterwards silver 2026-01-15 unchanged, 2027-01-01 bronze = silver = 54,401 distinct, `fct_ai_signals` and `fct_issues` keys unique, all 4 serving `LATEST` on the same complete run |
+| Kill switch with 2 real tasks (fake SNS budget message) | schedules DISABLED, tasks stopped within a minute | Lambda 2 s: both schedules DISABLED, both tasks stopping at once, STOPPED 53 s later (`sleep` as PID 1 ignores SIGTERM → ECS stop timeout); `terraform apply` re-enabled, `plan` clean |
+- **Finding 1 (real weakness): local-mode Spark never retries a task.** `local[4]` means `spark.task.maxFailures=1`,
+  so one transient S3 error mid-read fails the whole daily run. Nothing is corrupted (the run dies before committing;
+  the next run redoes it), but a run is lost. **Fixed (learner's OK):** `build_session` turns any `local[N]` into
+  `local[N,4]` (the `[threads,maxFailures]` form; 4 = a cluster's default), dbt profiles `local[4,4]` / `local[6,4]`.
+  Test: every task fails its first attempt → job still succeeds (plain `local[2]` aborts). Not re-run in the cloud:
+  the mechanism is Spark's own, proven locally; the next real S3 blip will show it in the logs (`Lost task … retry`).
+- **Finding 2: Fargate quota = 6 vCPU for Spot and 6 for on-demand** (new account). A lake task is 4 vCPU, so only
+  one Spot lake task runs at a time: a second is refused ("limit on the number of vCPUs"). Accidental guardrail
+  against overlap and runaway cost; second writer ran on on-demand.
+- Minor: the kill-switch reply shows `"trigger": [null]` for a hand-made SNS message (no subject): cosmetic.
+- Cost of the exercise ≈ **$0.45** (≈ 3.4 lake-task hours, half on Spot, plus tiny raw tasks and S3 requests).
+
 ## Break it (Module 6, 2026-12-27; run by the agent, reported as 3 Q&A)
 
 Break lake `data/break-m6` (manifest 2015-01-01…02-04, raw 02-02…04, ~620 MB); faults in hours of 2015-02-03.
@@ -779,3 +803,4 @@ Fixture: 3 days (2024-03-14..16) of silver, repos with `repo_id % 200 = 0` plus 
 | 2026-12-28 | 7 | Explore → Decide (drafted) | Branch `m7-cloud`. Six topics: Azure (UK ads; learner questioned mention-count stats), catalog on Azure SQL free offer (my first estimate wrongly assumed hourly catalog access; only daily jobs touch it → $0), cron Container Apps jobs + Dagster local, managed identities + soft delete (B), engineered cost cap (learner: rule is ≤$10, not $0; PAYG has no spending limit → fast per-resource caps + $6 kill switch), Terraform bootstrap/data/platform. Live UK South prices from the Azure Retail Prices API. ADR-0024…0028 drafted, Proposed. |
 | 2026-12-29/30 | 7 | Decide → Build | ADR-0024…0029 accepted (Azure); SQL Server catalog spike failed → filesystem catalog (0029). Azure sign-up failed → AWS free plan; ADR-0030…0034 accepted. Terraform bootstrap/data/platform applied (budget before credits, kill switch, write-once raw, Glue dbs, Fargate jobs, guard Lambda, alerts). Code on S3 + Glue (S3Storage, glue catalog, cloud window, `gh-cloud-daily`), images on GHCR via Actions. Committed and pushed. |
 | 2026-12-30/31 | 7 | Build (first cloud runs) | Healthy-month ingest + lake backfill on Fargate. Four cloud-only failures fixed (OOM partitions, root-owned dbt dir, JVM not freed before dbt, event-id reuse in a test key). Q2/Q3 empty → ADR-0035 (Jan–Feb), wrong by 2 days → corrected to Dec 2025–Feb 2026; Q2/Q3 now publish December 2025. Full daily job green except freshness. Schedules enabled. ~$3.70 of credits used. Break it scheduled unattended for 2027-01-01 04:00. |
+| 2027-01-01 | 7 | Break it | Unattended Break it (04:03–06:15 UTC): window guard, platform destroy+apply (33/33, data untouched), day 2026-01-15 = local raw, idempotent rerun, sweeper, two writers, kill switch; all as predicted. Found: local-mode Spark has no task retries; Fargate 6-vCPU quota. ~$0.45. |
