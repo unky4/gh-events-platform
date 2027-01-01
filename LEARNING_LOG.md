@@ -4,17 +4,21 @@ The AI reads this at the start of every session and updates it at the end.
 
 ## Current position
 
-- **Module:** 8 — CI/CD and testing. Branch `m8-ci` (from `main` after the M7 merge `828d747`, pushed 2027-01-01).
-  **Phase: Propose. Explore done 2027-01-01 (topics 1–5). ADR-0036…0039 drafted, reviewed by the learner, Challenge done (rollback OK; missed the concurrent-apply race → `concurrency` group + state lock added to 0038; misread fix 1 as still re-enabling the schedules → explained). ADR-0036…0039 Accepted 2027-01-01. Phase: Build. Step 1 done locally:** ruff pinned (0.17.8, rules in pyproject, 137 auto-fixes + 53 files reformatted, 214 passed / 8 skipped after); `ci.yml` (lint → pytest in 3 parallel shards, Java 17, Ivy cache → terraform fmt/validate); `images.yml` builds on PRs without push, drops `m7-cloud`. Suite is ~10 min locally, all Spark (DQ lake tests 10–30 s each) → shards. Not yet run on GitHub (needs a push + PR). Step 1 pushed (7998222, 7f7fdd5), draft PR #1; first run all green except one transient Maven Central refusal in the lake image build (passed on re-run → 3-attempt retry added to the Dockerfile). **Step 2 built locally:** fixture as code (`tests/fixtures/gold/events.py`, 4 hours, v1+v2 payloads, 18 lines), `build_lake.py` (land → real pipeline → dbt), 5 fixture assertions in `dbt/tests/fixture/` (var `fixture`), `gold` CI job. ~3 min locally. Proven: removing the `[bot]` rule → only the fixture test fails (generic tests pass). Found: dbt unit tests of incremental models need the table → build, then unit tests. Step 2 pushed (da8ae6a), all 8 checks green (gold 2m13s). **Step 3 applied 2027-01-01:** bootstrap (OIDC provider + `gh-events-ci-deploy` role), platform from the laptop one last time (task defs rev 3 pinned to `:828d747…`, `ignore_changes` on schedule state, create_before_destroy; no drift after; schedules ENABLED). Role checked with the IAM simulator (needs `aws:RequestedRegion`: the new account type has a region SCP). GitHub vars TF_STATE_BUCKET, AWS_DEPLOY_ROLE_ARN; secret ALERT_EMAIL (learner). `images.yml` → `deploy.yml` (build-deploy). First CI deploy happens at the PR #1 merge. Step 3 pushed (a56e564), checks green, `deploy` skipped on the PR as designed. **Step 4:** ruleset `main-protection` active (no bypass, 8 required checks, merge commits only); PR #1 merged (`941baec`). First CI deploy refused: GitHub sends **immutable OIDC subjects** (owner@id/repo@id) → trust fixed (stricter), bootstrap applied, failed job re-run → deployed rev 4 `:941baec`, schedules ENABLED. Lambda zip not reproducible (SSD 777 vs git 644) → `output_file_mode`. Fixes go to main via PR #2. Next: PR #2, then Break it, then Reflect. Choices: full PR checks, deploy nothing on PR (0036); fixture = real pipeline on a tiny raw hour + edge-case rows with assertions (0037); `:<sha>` pinned, CI apply of `platform` on main via OIDC, `ignore_changes` on schedule state (0038); ruleset no bypass, merge commits, AWS = only cloud env (0039).
-  Topic map: 1 pyramid → 2 PR checks → 3 dbt fixture dataset → 4 deployment (images, Terraform, OIDC) → 5 branch
-  protection + dev/prod. Hook: a push to `main` builds `:latest` and the cloud tasks pull `:latest` → untested code
-  reaches prod at the next run. To do in M8: drop the deleted `m7-cloud` from `images.yml` triggers; Node 20 action
-  bumps; ARM images (optional).
+- **Module 8 (CI/CD and testing): complete 2027-01-01.** ADR-0036…0039. Merged to `main` through PRs #1, #2, #5, #6
+  (ruleset: no bypass, 8 required checks, merge commits only). Prod runs SHA-pinned images deployed by CI through
+  GitHub OIDC (`gh-events-ci-deploy`); schedules ENABLED. Local `infra/platform/terraform.tfvars` pins the live SHA
+  (update it after each merge, or laptop plans show the task definitions as drift).
+  - **Process from now on:** one branch per module, merged on GitHub through a PR (merge commit), not a local
+    `git merge --no-ff`. Direct pushes to `main` are rejected.
+  - **Open (optional):** Node 20 action bumps (`actions/*@v4` → newer majors), ARM images, a 4th test shard if PR
+    checks pass ~10 min, pin third-party actions to a SHA if a contributor joins.
+- **Next:** Module 9 (streaming, optional) or Module 10 (serving and the write-up). `docs/costs.md` on/after
+  2027-01-05 in whichever module is running.
 - **Module 7: complete 2027-01-01** (merged `--no-ff`), except the costs.md carry-over below.
 - **AWS account:** new sign-up type (Builder ID, projects, no root user), **free plan**: $100 credits, 6 months, AWS
   cannot charge. Region fixed to `eu-west-2`. ⏰ **Decide upgrade-or-leave before ~mid-June 2027** (plan ends ~end
   of June 2027; then 90 days before deletion).
-- **Last session:** 2027-01-01 (M7 Break it + Reflect + merge; M8 started)
+- **Last session:** 2027-01-01 (M7 finished; all of M8: Explore → Reflect, merged)
 - **Built 2026-12-30:** Terraform 1.17.3 + AWS provider 6.75 (`~/.local/bin`, plugin cache `~/.terraform.d`).
   `infra/bootstrap` applied (state bucket, $10 budget before credits, $7 SNS kill-switch trigger, email confirmed);
   `infra/data` applied (data bucket, write-once raw policy tested, Glue dbs bronze/silver/gold/dq). Glue spike PASS
@@ -76,7 +80,27 @@ The AI reads this at the start of every session and updates it at the end.
    failed (4 rows). BLOCKED. Without the fixture assertions this PR would have been green. Closed unmerged.
 3. **Kill switch, then deploy:** guard Lambda invoked with an SNS-shaped event at 17:26 UTC (no task running) →
    both schedules DISABLED. This PR's merge deploys through CI; expected: schedules stay DISABLED (`ignore_changes`),
-   then `scripts/resume_schedules.py --enable` turns them back on. Result: see the next log entry.
+   then `scripts/resume_schedules.py --enable` turns them back on. **Result (PR #5, `37751b0`):** the CI plan
+   reported `aws_scheduler_schedule.* has changed` (drift seen) but the apply changed only the task definitions
+   (rev 6); both schedules stayed DISABLED. Resumed with the script at 17:35 UTC. Off 17:26–17:35, so no hourly run
+   (:07) was missed.
+
+## Reflect (Module 8, 2027-01-01)
+
+- **Surprised by:** the Maven Central refusal reported as "module not found". Lesson: error messages can be wrong
+  about the cause; check raw evidence (timing, the same request elsewhere, one re-run) before changing code, and
+  add retries for transient failures.
+- **At 100× scale (learner: approvals, CI time; agent filled in the rest):** 1–2 required reviewers + CODEOWNERS;
+  dbt slim CI (`state:modified+` with deferral to prod) and a merge queue; an AWS account per environment with the
+  same image SHA promoted; data contracts + a sampled volume fixture; plan role on PRs, apply behind a GitHub
+  Environment with required reviewers, IAM permissions boundary.
+- **Interview answer:** right structure and honest ("checks don't mean it never breaks", rollback, then a test for
+  what broke). Missing: specifics. Improved version uses one number (58/59 in Break it), one story, and the terms:
+  protected branch, fixture lake, value assertions, OIDC, rollback, **regression test**.
+- **Concepts learned in M8:** test pyramid for data; flaky tests; PR checks vs deploy on main; fixture as code;
+  volume vs semantic checks; immutable artifacts (SHA tags); GitOps apply; OIDC vs long-lived keys, immutable OIDC
+  subjects; defence in depth; ownership boundaries (ops owns schedule state); race conditions and state locks;
+  reproducible builds; rulesets, merge methods, staging rot.
 
 ## Background
 
