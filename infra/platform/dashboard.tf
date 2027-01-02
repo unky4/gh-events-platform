@@ -1,8 +1,10 @@
 # gh-dashboard: the dashboard build reads the serving tables (ADR-0040). GitHub Actions on main assumes it through the
 # OIDC provider that bootstrap created (ADR-0038). Read-only, serving/ only: it can't see raw, the lake or the manifests.
 
-data "aws_iam_openid_connect_provider" "github" {
-  url = "https://token.actions.githubusercontent.com"
+# The provider's ARN is built, not looked up: the CI deploy role may not even read the provider (its NoSelfEscalation
+# deny, ADR-0038), and the first deploy of this file failed on exactly that data source.
+locals {
+  github_oidc_provider_arn = "arn:aws:iam::${local.account}:oidc-provider/token.actions.githubusercontent.com"
 }
 
 data "aws_iam_policy_document" "dashboard_trust" {
@@ -10,7 +12,7 @@ data "aws_iam_policy_document" "dashboard_trust" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+      identifiers = [local.github_oidc_provider_arn]
     }
     condition {
       test     = "StringEquals"
