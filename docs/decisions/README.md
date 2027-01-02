@@ -49,3 +49,4 @@ supersedes it, and mark the old one `Superseded by NNNN`.
 | [0037](0037-ci-fixture-dataset.md) | CI fixture: a tiny committed raw hour run through the real pipeline (ingest → bronze → silver → dbt) | Accepted | 8 |
 | [0038](0038-deployment-immutable-images-ci-apply-oidc.md) | Deployment: immutable `:<sha>` images, CI applies on merge with GitHub OIDC; schedule state belongs to ops (supersedes part of 0031, 0034) | Accepted | 8 |
 | [0039](0039-branch-protection-and-environments.md) | `main` ruleset (PR + green CI, no bypass, merge commits); AWS is the only cloud environment | Accepted | 8 |
+| [0040](0040-dashboard-static-site-daily.md) | Dashboard: static Quarto site on GitHub Pages, built daily from the serving tables by a read-only OIDC role; health page daily | Accepted | 10 |

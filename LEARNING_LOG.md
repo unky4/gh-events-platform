@@ -12,13 +12,43 @@ The AI reads this at the start of every session and updates it at the end.
     `git merge --no-ff`. Direct pushes to `main` are rejected.
   - **Open (optional):** Node 20 action bumps (`actions/*@v4` → newer majors), ARM images, a 4th test shard if PR
     checks pass ~10 min, pin third-party actions to a SHA if a contributor joins.
-- **Next:** Module 9 (streaming, optional) or Module 10 (serving and the write-up). `docs/costs.md` on/after
-  2027-01-05 in whichever module is running.
+- **Module 9 (streaming): skipped 2027-01-02** (learner's choice, after a costed discussion). No GitHub stream exists:
+  GH Archive is hourly files, and the live `/events` API returns only 300 events spanning ~6 days. A real stream means
+  another source (measured: Wikimedia ~42 ev/s, Jetstream ~490 ev/s all / 48 posts-only), which is off-domain for Q1–Q3
+  and out of scope in requirements.md. 24/7 Fargate ≈ $14/month (over the $10 ceiling); Lambda with resume ≈ $0;
+  local only = $0. Interview line: streaming here would be résumé-driven architecture, since the source is hourly
+  and the questions are monthly.
+- **Module 10 (serving and the write-up): started 2027-01-02, phase Explore.** Branch `m10-serving`.
+  `docs/costs.md` (M7 carry-over) on/after 2027-01-05, goes in this module's PR.
+  - **Decided 2027-01-02:**
+    - Story: *trustworthy numbers* on two fronts: the source fails (DQ, trusted window, drift) and the pipeline
+      fails (idempotency, proven with Break-it evidence, not adjectives). README section "How the numbers stay right".
+    - README ADRs: 0002, 0004, 0012, 0013, 0022/0023, 0031, 0038.
+    - **ADR-0040:** Evidence static site on GitHub Pages, built daily by a read-only OIDC role over `serving/`.
+      Health page daily, not hourly. `health_hourly` and `health_type_hourly` exported even when DQ blocks Q1–Q3.
+      Volume verdicts persisted in `dq.volume_hourly`.
+  - **Built 2027-01-02 (uncommitted, branch `m10-serving`):**
+    - Evidence turned out to be server-only now (static generator = "Legacy Evidence") → ADR-0040 amended to
+      **Quarto** before any code.
+    - `dq/health.py` + `cloud.export_health`: `dq.volume_hourly` (the cloud never ran volume checks before: found
+      while building), `health_hourly`, `health_type_hourly` (dbt `int_event_type_hourly`), exported even when the
+      gate blocks. Hours clamped to `GH_EVENTS_SINCE`; unrecorded recent hours are `pending`, not `absent`.
+    - `infra/platform/dashboard.tf`: `gh-dashboard` OIDC role, read `serving/` only (plan: 2 to add).
+    - `dashboard/`: Quarto site (overview, health, Q1–Q3), `fetch_serving.py`, own `requirements.txt`;
+      `.github/workflows/dashboard.yml` (PR: render without data; main: fetch, render, Pages).
+    - Two Quarto+Plotly traps fixed: cells show every expression (each `fig.update_*` redrew the chart), and charts
+      drawn while the dashboard is still hidden measure text as 0 px (legend overlap) → draw once text is measurable.
+    - Tests: health unit + Spark export test; cloud/dq/orchestration 77 passed; fixture dbt build 61/61.
+    - Dev preview used real serving tables + health built from the real manifests (health_type_hourly pending the
+      first daily run after deploy). Live volume = **2.5% of the healthy level**; hourly check says 0 warnings.
+  - Learned: finding the breakage was EDA; the DE part is turning it into unattended checks and outputs that can't
+    silently use bad data. One grain per table. Monitoring alerts, dashboards inform. Gating health behind DQ hides
+    the bad news.
 - **Module 7: complete 2027-01-01** (merged `--no-ff`), except the costs.md carry-over below.
 - **AWS account:** new sign-up type (Builder ID, projects, no root user), **free plan**: $100 credits, 6 months, AWS
   cannot charge. Region fixed to `eu-west-2`. ⏰ **Decide upgrade-or-leave before ~mid-June 2027** (plan ends ~end
   of June 2027; then 90 days before deletion).
-- **Last session:** 2027-01-01 (M7 finished; all of M8: Explore → Reflect, merged)
+- **Last session:** 2027-01-02 (M9 skipped; M10 started)
 - **Built 2026-12-30:** Terraform 1.17.3 + AWS provider 6.75 (`~/.local/bin`, plugin cache `~/.terraform.d`).
   `infra/bootstrap` applied (state bucket, $10 budget before credits, $7 SNS kill-switch trigger, email confirmed);
   `infra/data` applied (data bucket, write-once raw policy tested, Glue dbs bronze/silver/gold/dq). Glue spike PASS

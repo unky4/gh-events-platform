@@ -1,0 +1,28 @@
+# The public dashboard (ADR-0040): a static site rendered from the serving tables, published to GitHub Pages.
+# Render: python dashboard/fetch_serving.py --bucket <bucket> && quarto render dashboard
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: "GH Events Platform"
+  navbar:
+    left:
+      - href: index.qmd
+        text: Overview
+      - href: health.qmd
+        text: Pipeline health
+      - href: questions.qmd
+        text: Q1–Q3
+    right:
+      - icon: github
+        href: https://github.com/unky4/gh-events-platform
+
+format:
+  dashboard:
+    theme: cosmo
+    embed-resources: false
+
+execute:
+  echo: false
+  warning: false

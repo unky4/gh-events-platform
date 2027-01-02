@@ -8,6 +8,8 @@
 3. DQ: per-hour reconciliation of those days plus every day not yet settled (ADR-0022).
 4. Serving export, only if gold and DQ passed (block when our data is wrong): each serving table as Parquet under
    ``serving/<table>/run=<id>/``, then a one-object ``LATEST`` pointer, so a reader never sees half an export.
+   The health tables (ADR-0040) are exported the same way but **always**, gate or not: they describe the pipeline,
+   and they stay true when the data is bad. Before them, the hourly volume verdicts are kept in ``dq.volume_hourly``.
 5. Retention (ADR-0033): bronze and silver days outside the cloud window are deleted.
 6. Freshness: the newest raw hour older than 3 h fails the run loudly (the ingest has stopped).
 
@@ -36,6 +38,7 @@ SERVING_TABLES = (
     "mart_q3_repo_month",
     "fct_repo_daily_activity",
 )
+HEALTH_TABLES = ("health_hourly", "health_type_hourly")  # exported even when the gate blocks (ADR-0040)
 KEEP_SERVING_RUNS = 3
 FRESHNESS_LIMIT = timedelta(hours=3)
 DBT_DIR = Path(os.environ.get("GH_DBT_DIR", Path(__file__).resolve().parents[2] / "dbt"))
@@ -149,23 +152,65 @@ def run_dbt(plan: dict) -> int:
     return subprocess.run(cmd, env=env, check=False).returncode
 
 
-def export_serving(spark, storage, root: str, run_id: str) -> list[str]:
+def export_table(df, storage, root: str, name: str, run_id: str) -> None:
     from gh_events.ingest.storage import join
 
+    df.coalesce(1).write.mode("overwrite").parquet(str(join(root, "serving", name, f"run={run_id}")))
+    storage.write_bytes(f"serving/{name}/LATEST", f"run={run_id}\n".encode())  # one PUT: the switch is atomic
+    old = old_serving_runs(list(storage.list_keys(f"serving/{name}/")), name)
+    if old:
+        storage.delete_keys(old)
+
+
+def export_serving(spark, storage, root: str, run_id: str) -> list[str]:
     exported = []
     existing = set(gold_tables(spark))
     for t in SERVING_TABLES:
         if t not in existing:
             log.warning("serving: %s not built yet, skipped", t)
             continue
-        spark.table(f"local.{GOLD_NAMESPACE}.{t}").coalesce(1).write.mode("overwrite").parquet(
-            str(join(root, "serving", t, f"run={run_id}"))
-        )
-        storage.write_bytes(f"serving/{t}/LATEST", f"run={run_id}\n".encode())  # one PUT: the switch is atomic
-        old = old_serving_runs(list(storage.list_keys(f"serving/{t}/")), t)
-        if old:
-            storage.delete_keys(old)
+        export_table(spark.table(f"local.{GOLD_NAMESPACE}.{t}"), storage, root, t, run_id)
         exported.append(t)
+    return exported
+
+
+def trusted_end() -> date:
+    """dbt's ``trusted_end`` var: one definition of the trusted window for the marts and the health page."""
+    import yaml
+
+    return date.fromisoformat(str(yaml.safe_load((DBT_DIR / "dbt_project.yml").read_text())["vars"]["trusted_end"]))
+
+
+def export_health(spark, storage, root: str, run_id: str, window, records: dict, now: datetime) -> list[str]:
+    """``dq.volume_hourly``, then the two health tables (ADR-0040), over every hour the cloud holds."""
+    from gh_events.dq import health, reconciliation
+
+    live_start = window.live_start(now)
+    since = os.environ.get("GH_EVENTS_SINCE")  # the live ingest's first hour (Terraform's cloud_since)
+    if since:
+        live_start = max(live_start, datetime.strptime(since, "%Y-%m-%dT%H").date())
+    hours = health.cloud_hours(window.healthy_start, window.healthy_end, live_start, now)
+    volume = health.volume_rows(hours, records, now)
+    health.write_volume(spark, volume)
+    verdicts = {r[0].replace(tzinfo=UTC): (r[1], r[3]) for r in volume}
+    rows = health.health_rows(hours, records, verdicts, trusted_end(), live_start, now)
+    export_table(health.health_hourly(spark, rows, reconciliation.TABLE), storage, root, "health_hourly", run_id)
+    exported = ["health_hourly"]
+
+    if "int_event_type_hourly" in set(gold_tables(spark)):
+        # Summed over the event day: the serving grain is file hour × event type. Only hours the cloud holds.
+        by_type = spark.sql(
+            f"""SELECT source_hour AS hour, event_type, sum(n_events) AS n_events
+            FROM local.{GOLD_NAMESPACE}.int_event_type_hourly
+            WHERE source_hour >= timestamp'{live_start}'
+               OR (source_hour >= timestamp'{window.healthy_start}'
+                   AND source_hour < timestamp'{window.healthy_end + timedelta(days=1)}')
+            GROUP BY source_hour, event_type"""
+        )
+        export_table(by_type, storage, root, "health_type_hourly", run_id)
+        exported.append("health_type_hourly")
+    else:
+        log.warning("health: int_event_type_hourly not built yet, health_type_hourly skipped")
     return exported
 
 
@@ -195,11 +240,10 @@ def apply_retention(spark, silver, contract, window, now: datetime) -> list[str]
     return touched
 
 
-def newest_done_hour(storage) -> datetime | None:
-    from gh_events.ingest import planner
+def newest_done_hour(records: dict) -> datetime | None:
     from gh_events.ingest.models import Status
 
-    done = [h for h, r in planner.load_records(storage).items() if r.status is Status.DONE]
+    done = [h for h, r in records.items() if r.status is Status.DONE]
     return max(done) if done else None
 
 
@@ -209,6 +253,7 @@ def daily(root: str, now: datetime) -> int:
     from gh_events.bronze.maintenance import SNAPSHOT_RETENTION
     from gh_events.cloud_window import CloudWindow
     from gh_events.dq import reconciliation
+    from gh_events.ingest import planner
     from gh_events.ingest.storage import open_storage
     from gh_events.silver.contract import load
     from gh_events.silver.schema import Silver
@@ -234,13 +279,21 @@ def daily(root: str, now: datetime) -> int:
     if not gold_ok:
         problems.append("dbt build failed")
 
+    run_id = f"{now:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}"
+    records: dict = {}
     spark = session(silver)
     try:
         days = sorted(changed | unsettled)
         dq = reconciliation.run(spark, silver, reconciliation.manifest_records(root, days), days)
         problems += [f"DQ: {p}" for p in dq.problems[:20]]
+        records = planner.load_records(storage)
+        try:
+            log.info("health: exported %s", export_health(spark, storage, root, run_id, window, records, now))
+        except Exception as e:  # noqa: BLE001 - the dashboard keeps yesterday's health; the run still fails loudly
+            log.exception("health: export failed")
+            problems.append(f"health export failed: {e}")
         if gold_ok and not dq.problems:
-            exported = export_serving(spark, storage, root, f"{now:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}")
+            exported = export_serving(spark, storage, root, run_id)
             log.info("serving: exported %s", exported)
         else:
             log.error(
@@ -257,7 +310,7 @@ def daily(root: str, now: datetime) -> int:
     finally:
         stop_spark(spark)
 
-    stale = stale_raw(newest_done_hour(storage), now)
+    stale = stale_raw(newest_done_hour(records or planner.load_records(storage)), now)
     if stale:
         problems.append(f"freshness: {stale}")
     for p in problems:

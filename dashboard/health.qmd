@@ -1,0 +1,190 @@
+---
+title: "Pipeline health"
+format: dashboard
+---
+
+```{python}
+#| include: false
+from datetime import timedelta
+
+import plotly.graph_objects as go
+from IPython.display import Markdown
+from plotly.subplots import make_subplots
+
+from _common import chart, BUILT_AT, GROUP_COLOR, GROUP_ORDER, NEUTRAL, SERIES, STATUS, group_case, sql, stamp, table
+
+H = table("health_hourly")
+T = table("health_type_hourly")
+if H:
+    # Live hours against the healthy window's median for the same hour of the week (the "% of healthy level").
+    live = sql(f"""
+        WITH healthy AS (
+            SELECT dayofweek(hour) AS dow, hour(hour) AS hod, median(raw_lines) AS usual
+            FROM {H} WHERE NOT in_live_window AND raw_status = 'done' GROUP BY ALL)
+        SELECT h.*, h.raw_lines / healthy.usual AS vs_healthy
+        FROM {H} h LEFT JOIN healthy ON dayofweek(h.hour) = healthy.dow AND hour(h.hour) = healthy.hod
+        WHERE h.in_live_window ORDER BY h.hour""")
+    done = live[live.raw_status == "done"]
+    newest = done.hour.max() if len(done) else None
+    week = done[done.hour > done.hour.max() - timedelta(days=7)] if len(done) else done
+```
+
+## Row {height=18%}
+
+```{python}
+#| content: valuebox
+#| title: "Freshness: hours since the newest lake hour ended"
+box = dict(icon="dash", color="secondary", value="–")
+if H and newest is not None:
+    age = BUILT_AT.replace(tzinfo=None) - (newest + timedelta(hours=1))
+    hours_behind = age.total_seconds() / 3600
+    box = dict(icon="clock", color="success" if hours_behind <= 3 else "danger",
+         value=f"{hours_behind:.1f} h")
+else:
+    box = dict(icon="clock", color="secondary", value="not exported yet")
+box
+```
+
+```{python}
+#| content: valuebox
+#| title: "Live volume vs the healthy months (last 7 days)"
+box = dict(icon="dash", color="secondary", value="–")
+if H and len(week):
+    box = dict(icon="activity", color="danger" if week.vs_healthy.median() < 0.5 else "success",
+         value=f"{week.vs_healthy.median():.1%}")
+else:
+    box = dict(icon="activity", color="secondary", value="–")
+box
+```
+
+```{python}
+#| content: valuebox
+#| title: "Live hours not landed (missing, failed, absent)"
+box = dict(icon="dash", color="secondary", value="–")
+if H:
+    bad = live[~live.raw_status.isin(["done", "pending"])]
+    box = dict(icon="exclamation-triangle", color="warning" if len(bad) else "success", value=f"{len(bad)} / {len(live)}")
+else:
+    box = dict(icon="exclamation-triangle", color="secondary", value="–")
+box
+```
+
+```{python}
+#| content: valuebox
+#| title: "Hourly volume check: warnings / hours judged (live)"
+box = dict(icon="dash", color="secondary", value="–")
+if H:
+    n_warn = int((live.volume_status == "warn").sum())
+    n_judged = int(live.volume_status.isin(["ok", "warn"]).sum())
+    box = dict(icon="bell", color="warning" if n_warn else "secondary", value=f"{n_warn} / {n_judged}")
+else:
+    box = dict(icon="bell", color="secondary", value="–")
+box
+```
+
+## Row {height=42%}
+
+```{python}
+#| title: "Events per day: the healthy months next to the live feed (log scale)"
+out = None
+if H:
+    daily = sql(f"""SELECT day, in_live_window, sum(raw_lines) AS events FROM {H}
+                    WHERE raw_status = 'done' GROUP BY ALL HAVING count(*) >= 20 ORDER BY day""")
+    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.03,
+                        subplot_titles=("Healthy window (trusted)", "Live window"))
+    for col, is_live in ((1, False), (2, True)):
+        d = daily[daily.in_live_window == is_live]
+        fig.add_trace(go.Scatter(x=d.day, y=d.events, mode="lines", line=dict(width=2, color=SERIES[0]),
+                                 name="events per day", showlegend=False,
+                                 hovertemplate="%{x|%Y-%m-%d}: %{y:,.0f} events<extra></extra>"), row=1, col=col)
+    fig.update_yaxes(type="log", matches="y", dtick=1, tickformat="~s")  # one log axis for both panels: the gap is the point
+    fig.update_yaxes(title_text="events per day", row=1, col=1)
+    fig.update_layout(hovermode="closest")
+    out = chart(fig)
+else:
+    out = Markdown("_health_hourly has not been exported yet._")
+out
+```
+
+```{python}
+#| title: "What the events are: share by type, per week"
+out = None
+if T:
+    mix = sql(f"""
+        SELECT date_trunc('week', hour) AS week, hour >= (SELECT min(hour) FROM {H} WHERE in_live_window) AS live,
+               {group_case()} AS grp, sum(n_events) AS n
+        FROM {T} GROUP BY ALL""")
+    mix["share"] = mix.n / mix.groupby("week").n.transform("sum")
+    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.03,
+                        subplot_titles=("Healthy window (trusted)", "Live window"))
+    for col, is_live in ((1, False), (2, True)):
+        for g in GROUP_ORDER:
+            d = mix[(mix.live == is_live) & (mix.grp == g)].sort_values("week")
+            fig.add_trace(go.Bar(x=d.week, y=d.share, name=g, marker_color=GROUP_COLOR[g], legendgroup=g,
+                                 showlegend=col == 1, marker_line=dict(color="#ffffff", width=1),
+                                 hovertemplate=f"{g}: " + "%{y:.1%}<extra></extra>"), row=1, col=col)
+    fig.update_layout(barmode="stack", bargap=0.15)
+    fig.update_yaxes(tickformat=".0%", range=[0, 1], row=1, col=1)
+    out = chart(fig)
+else:
+    out = Markdown("_health_type_hourly has not been exported yet: it appears after the first daily run with the "
+             "health export._")
+out
+```
+
+## Row {height=40%}
+
+```{python}
+#| title: "Every live hour: did it land? (one square per hour)"
+out = None
+if H:
+    labels = {"done": ("landed", STATUS["good"]), "pending": ("not due yet", NEUTRAL),
+              "missing": ("missing at the source", STATUS["warning"]),
+              "not_yet_available": ("not published yet", NEUTRAL),
+              "absent": ("not fetched", STATUS["serious"]), "failed": ("failed", STATUS["critical"]),
+              "corrupt": ("corrupt", STATUS["critical"]), "lost": ("lost", STATUS["critical"])}
+    fig = go.Figure()
+    for status, (label, color) in labels.items():
+        d = live[live.raw_status == status]
+        if not len(d):
+            continue
+        fig.add_trace(go.Scatter(
+            x=d.day, y=d.hour.dt.hour, mode="markers", name=label,
+            marker=dict(symbol="square", size=9, color=color, line=dict(color="#ffffff", width=1)),
+            customdata=d[["raw_lines", "volume_status"]].astype(object).fillna("–").values,
+            hovertemplate="%{x|%Y-%m-%d} %{y}:00 · " + label
+                          + " · %{customdata[0]:,} events · volume %{customdata[1]}<extra></extra>"))
+    fig.update_yaxes(title_text="hour of day (UTC)", autorange="reversed", dtick=6)
+    fig.update_layout(hovermode="closest")
+    out = chart(fig)
+out
+```
+
+```{python}
+#| title: "Landing delay, last 7 days (minutes after the hour ended)"
+out = None
+if H and len(week):
+    d = week[week.lag_minutes < 24 * 60]
+    fig = go.Figure(go.Scatter(x=d.hour, y=d.lag_minutes, mode="lines", line=dict(width=2, color=SERIES[0]),
+                               name="delay", hovertemplate="%{x|%Y-%m-%d %H}:00 landed %{y:.0f} min later<extra></extra>"))
+    fig.add_hline(y=75, line=dict(color=NEUTRAL, width=1, dash="dot"), annotation_text="target: H+1:15",
+                  annotation_font_color="#666666")
+    fig.update_yaxes(title_text="minutes", rangemode="tozero")
+    out = chart(fig)
+out
+```
+
+```{python}
+#| title: "Reading this page"
+Markdown(f"""
+**The source broke, in stages.** GH Archive's volume fell about 40% in mid-2025, then almost every non-push event
+vanished (March–August 2026), then the pushes went too (October 2026). The cause is unknown. The left-hand charts are
+the trusted months this platform answers Q1–Q3 with; the right-hand ones are the live feed today.
+
+**Why the hourly check says "ok" on a feed that is a few percent of normal:** it compares each hour with the same
+hour in the previous four weeks, and those were degraded too. A baseline that drifts with the data normalises the
+damage. That's why this page also compares the live feed with the healthy months directly.
+
+{stamp("health_hourly", "health_type_hourly")}
+""")
+```

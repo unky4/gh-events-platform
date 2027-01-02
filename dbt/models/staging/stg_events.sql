@@ -2,5 +2,5 @@
 select
     event_id, event_type, created_at, cast(created_at as date) as day,
     actor_id, actor_login, repo_id, repo_name, org_id, org_login, is_public,
-    _bronze_input_hash
+    _source_hour, _bronze_input_hash
 from {{ source('silver', 'events') }}

@@ -48,3 +48,9 @@ crash.log
 .DS_Store
 .idea/
 .vscode/
+
+# Dashboard build (ADR-0040): downloaded serving data and the rendered site are never committed
+dashboard/data/
+dashboard/_site/
+dashboard/.quarto/
+dashboard/_freeze/
