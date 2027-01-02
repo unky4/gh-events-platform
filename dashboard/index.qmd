@@ -1,0 +1,33 @@
+---
+title: "Overview"
+format: dashboard
+---
+
+```{python}
+#| include: false
+from IPython.display import Markdown
+
+from _common import data_as_of
+```
+
+## Row
+
+```{python}
+Markdown(f"""
+## Trustworthy numbers from an untrustworthy source
+
+An hourly lakehouse on AWS over [GH Archive](https://www.gharchive.org/), the public record of GitHub events. Its
+source broke silently, in three stages, during the project; its jobs get killed, rerun and overlap. This site shows
+what the platform publishes, and how healthy the feed behind it is.
+
+- **[Pipeline health](health.qmd):** is every hour landing, how late, and how the live feed compares with the
+  healthy months.
+- **[Q1–Q3](questions.qmd):** visible AI-agent activity on GitHub, issue response times, and whether the two are
+  associated, over the trusted window.
+
+This is a static site, rebuilt once a day from small pre-aggregated tables. Viewing it runs no query on the
+platform and costs nothing. Latest export: {data_as_of("health_hourly")}.
+
+Code, design decisions (ADRs) and tests: [github.com/unky4/gh-events-platform](https://github.com/unky4/gh-events-platform).
+""")
+```

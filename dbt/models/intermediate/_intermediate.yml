@@ -9,6 +9,9 @@ models:
   - name: int_bot_accounts
     description: "Grain: one day × account GitHub typed 'Bot' in a payload user object."
     data_tests: [{unique_combination: {arguments: {columns: [day, account_id]}}}]
+  - name: int_event_type_hourly
+    description: "Grain: one day × raw file hour × event type. Exported as the serving table health_type_hourly (ADR-0040)."
+    data_tests: [{unique_combination: {arguments: {columns: [day, source_hour, event_type]}}}]
   - name: int_event_type_daily
     description: "Grain: one day × event type. Carries silver's bronze input hash per day for the staleness check (Module 6)."
     data_tests: [{unique_combination: {arguments: {columns: [day, event_type]}}}]

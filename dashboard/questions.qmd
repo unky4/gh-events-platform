@@ -1,0 +1,130 @@
+---
+title: "Q1–Q3"
+format: dashboard
+---
+
+```{python}
+#| include: false
+import plotly.graph_objects as go
+from IPython.display import Markdown
+
+from _common import chart, NEUTRAL, SERIES, sql, stamp, table
+
+Q1, Q2, Q3 = table("mart_q1_ai_monthly"), table("mart_q2_issue_response_monthly"), table("mart_q3_repo_month")
+if Q1:
+    tools = sql(f"""SELECT tool, sum(n_signal_events) AS n FROM {Q1} WHERE event_type = 'all' AND tool <> 'any'
+                    GROUP BY tool ORDER BY n DESC""")
+    TOOL_ORDER = list(tools.tool[:6])  # the six biggest keep a colour; the rest fold into "other tools"
+    anyt = sql(f"""SELECT month, share_of_active_repos AS share FROM {Q1}
+                   WHERE event_type = 'all' AND tool = 'any' ORDER BY month""")
+if Q2:
+    q2 = sql(f"""SELECT month, sum(n_issues_opened) AS opened, sum(n_answered_any) AS any_,
+                        sum(n_answered_human) AS human,
+                        median(median_hours_any) AS med_any, median(median_hours_human) AS med_human
+                 FROM {Q2} GROUP BY month ORDER BY month""")
+    r = q2.iloc[-1]
+```
+
+## Row {height=18%}
+
+```{python}
+#| content: valuebox
+#| title: "Q1. Active repos with any visible AI-agent signal (Feb 2026)"
+box = dict(icon="robot", color="secondary", value="–")
+if Q1:
+    box = dict(icon="robot", color="primary", value=f"{anyt.iloc[-1].share:.2%}")
+box
+```
+
+```{python}
+#| content: valuebox
+#| title: "Q2. Issues opened (Dec 2025)"
+box = dict(icon="chat-left-text", color="secondary", value="–")
+if Q2:
+    box = dict(icon="chat-left-text", color="primary", value=f"{r.opened:,.0f}")
+box
+```
+
+```{python}
+#| content: valuebox
+#| title: "Q2. Answered by a human within 30 days"
+box = dict(icon="person", color="secondary", value="–")
+if Q2:
+    box = dict(icon="person", color="primary", value=f"{r.human / r.opened:.1%}")
+box
+```
+
+## Row {height=47%}
+
+```{python}
+#| title: "Q1. Share of active repos with a visible AI-agent signal, per month and tool"
+out = None
+if Q1:
+    q1 = sql(f"""SELECT month, CASE WHEN tool IN ({", ".join(f"'{t}'" for t in TOOL_ORDER)}) THEN tool
+                        ELSE 'other tools' END AS tool, sum(n_signal_repos) AS repos, max(n_active_repos) AS active
+                 FROM {Q1} WHERE event_type = 'all' AND tool <> 'any' GROUP BY ALL ORDER BY month""")
+    fig = go.Figure()
+    for i, t in enumerate([*TOOL_ORDER, "other tools"]):
+        d = q1[q1.tool == t]
+        fig.add_trace(go.Bar(x=d.month, y=d.repos / d.active, name=t,
+                             marker_color=SERIES[i] if i < 6 else NEUTRAL,
+                             hovertemplate=f"{t}: " + "%{y:.2%}<extra></extra>"))
+    fig.update_layout(barmode="group", bargap=0.2, xaxis=dict(dtick="M1", tickformat="%b %Y"),
+                      legend=dict(orientation="h", x=0, y=-0.12, yanchor="top"), margin=dict(r=20, b=70))
+    fig.update_yaxes(tickformat=".1%", title_text="share of active repos")
+    out = chart(fig)
+out
+```
+
+```{python}
+#| title: "Q3. AI adoption and human response time, Dec 2025 (association, not causation)"
+out = None
+if Q3:
+    q3 = sql(f"""SELECT CASE WHEN NOT is_adopter THEN 'never showed an AI signal'
+                             WHEN is_post_adoption THEN 'after its first AI signal'
+                             ELSE 'before its first AI signal' END AS grp,
+                        count(*) AS repos, median(median_hours_human) AS med
+                 FROM {Q3} WHERE median_hours_human IS NOT NULL GROUP BY ALL""")
+    order = ["never showed an AI signal", "before its first AI signal", "after its first AI signal"]
+    q3 = q3.set_index("grp").reindex(order).reset_index()
+    fig = go.Figure(go.Bar(y=q3.grp, x=q3.med.astype(float), orientation="h", marker_color=SERIES[0],
+                           text=[f"{m:.1f} h · {n:,} repos" for m, n in zip(q3.med.astype(float), q3.repos)],
+                           textposition="inside", insidetextanchor="start", textfont=dict(color="#ffffff"),
+                           hovertemplate="%{y}: %{x:.1f} h<extra></extra>"))
+    fig.update_xaxes(title_text="median of repos' median human response time (hours)",
+                     range=[0, float(q3.med.max()) * 1.05])
+    fig.update_layout(hovermode="closest", margin=dict(l=190, b=80))
+    out = chart(fig)
+out
+```
+
+## Row {height=35%}
+
+```{python}
+#| title: "Q2. How quickly do issues get a first response? (December 2025)"
+out = None
+if Q2:
+    out = Markdown(f"""
+| | any responder | humans only |
+|---|---:|---:|
+| issues opened | {r.opened:,.0f} | {r.opened:,.0f} |
+| answered within the 30-day window | {r.any_ / r.opened:.1%} | {r.human / r.opened:.1%} |
+| median repo's median response time | {float(r.med_any):.1f} h | {float(r.med_human):.1f} h |
+
+Per repo and month; unanswered issues stay in the denominator. "Human" means "not a bot account". The median repo
+counts only repos where at least half the issues were answered.
+""")
+out
+```
+
+```{python}
+#| title: "What these numbers can and can't say"
+Markdown(f"""
+The trusted window ends 2026-02-28 (the source degrades after it), and the cloud keeps December 2025 to February 2026.
+So Q1 covers three months, and Q2/Q3 publish only December 2025: each month needs 30 days of follow-up inside trusted
+data. Q1 is a **lower bound**: AI used without a visible signature is invisible. Q3 compares groups of repos in one
+month: an association, with selection effects, not an effect of AI.
+
+{stamp("mart_q1_ai_monthly", "mart_q2_issue_response_monthly", "mart_q3_repo_month")}
+""")
+```

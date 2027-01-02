@@ -1,0 +1,75 @@
+# The public dashboard (ADR-0040): a static Quarto site built from the serving tables, published to GitHub Pages.
+# - Pull request touching the dashboard: render it with no data (every page must build, and say what's missing).
+#   No AWS, no publish.
+# - Main (daily schedule, a merge that touches the dashboard, or a manual run): read the serving tables through
+#   GitHub OIDC with the read-only gh-dashboard role, render, publish.
+# The schedule runs after the daily job (02:30 UTC, at most 90 min). GitHub runs schedules best-effort, and disables
+# them after 60 days without repo activity: the pages' "site built" stamp shows a frozen site.
+name: dashboard
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  push:
+    branches: [main]
+    paths: ["dashboard/**", ".github/workflows/dashboard.yml"]
+  pull_request:
+    paths: ["dashboard/**", ".github/workflows/dashboard.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time; a newer run replaces a waiting one.
+concurrency:
+  group: dashboard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # OIDC for the read-only role; unused on pull requests
+    env:
+      GH_DASHBOARD_DATA: ${{ github.workspace }}/dashboard/data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: dashboard/requirements.txt
+      - run: pip install -r dashboard/requirements.txt
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.11.10
+      # No environment on this job: it would change the OIDC subject, and the role trusts refs/heads/main only.
+      - if: github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DASHBOARD_ROLE_ARN }}
+          aws-region: eu-west-2
+      - if: github.event_name != 'pull_request'
+        run: python dashboard/fetch_serving.py --bucket "${{ vars.DATA_BUCKET }}"
+      - run: QUARTO_PYTHON="$(which python)" quarto render dashboard
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dashboard/_site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

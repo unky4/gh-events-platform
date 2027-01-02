@@ -10,3 +10,8 @@ output "run_task_network" {
   description = "For a manual run: aws ecs run-task ... --network-configuration with these."
   value       = local.network
 }
+
+output "dashboard_role_arn" {
+  description = "Set as the GitHub Actions variable AWS_DASHBOARD_ROLE_ARN (ADR-0040)."
+  value       = aws_iam_role.dashboard.arn
+}

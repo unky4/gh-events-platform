@@ -52,3 +52,9 @@ variable "log_flood_bytes_per_hour" {
   type        = number
   default     = 50000000
 }
+
+variable "github_subject_repo" {
+  description = "The repo as GitHub writes it in the OIDC `sub` claim (immutable owner@id/repo@id form; see bootstrap)."
+  type        = string
+  default     = "unky4@10577751/gh-events-platform@1504049542"
+}
