@@ -2,8 +2,6 @@
 
 from datetime import UTC, date, datetime, timedelta
 
-import pyarrow.parquet as pq
-
 from gh_events.cloud import export_health
 from gh_events.cloud_window import CloudWindow
 from gh_events.dq.health import VOLUME_TABLE
@@ -24,9 +22,10 @@ def test_health_is_exported_and_rerunning_it_replaces_not_appends(spark, tmp_pat
 
     assert exported == ["health_hourly"]  # no gold in this lake: health_type_hourly is skipped, not failed
     assert storage.read_bytes("serving/health_hourly/LATEST") == b"run=20261231T023000-bbbbbb\n"
-    table = pq.read_table(tmp_path / "serving" / "health_hourly" / "run=20261231T023000-bbbbbb")
+    # Spark, not pyarrow: pyarrow isn't a declared dependency of every CI shard
+    rows = spark.read.parquet(str(tmp_path / "serving" / "health_hourly" / "run=20261231T023000-bbbbbb")).collect()
     expected_hours = 24 + 26  # 2025-12-01, then 2026-12-29 00:00 … 2026-12-30 01:00
-    assert table.num_rows == expected_hours
-    row = [r for r in table.to_pylist() if r["hour"] == hour.replace(tzinfo=None)][0]
+    assert len(rows) == expected_hours
+    row = [r.asDict() for r in rows if r["hour"] == hour.replace(tzinfo=None)][0]
     assert (row["raw_status"], row["raw_lines"], row["lag_minutes"], row["trusted"]) == ("done", 5000, 0.0, False)
     assert spark.table(VOLUME_TABLE).count() == expected_hours  # replaced on the rerun, not doubled
